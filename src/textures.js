@@ -11,7 +11,7 @@
 // lower down), which is why the city can use an unlit material.
 import * as THREE from 'three';
 import { rng, pick } from './kit.js';
-import { buildVehicleAtlas, buildEnvironment } from './vehtex.js';
+import { buildVehicleAtlas } from './vehtex.js';
 
 // One font stack for mixed Thai / Chinese / Latin sign text. Kanit and
 // Noto Sans TC come from Google Fonts (see index.html); the rest are fallbacks.
@@ -469,7 +469,30 @@ function buildFacadeAtlas(maxAniso) {
   }
   for (let i = 0; i < 46; i++) { c.fillStyle = `rgba(0,0,0,${R() * 0.28})`; c.beginPath(); c.arc(mx + R() * 256, my + 256 + R() * 256, 4 + R() * 22, 0, 7); c.fill(); }
   for (let i = 0; i < 14; i++) { c.fillStyle = `rgba(190,180,200,${0.3 + R() * 0.3})`; c.beginPath(); c.arc(mx + R() * 256, my + 256 + R() * 256, 1.5 + R() * 2.5, 0, 7); c.fill(); } // gum
+  // grimy painted surface (default for every flat-coloured part) + ribbed galvanised sheet (sign boxes, tanks, condensers)
+  const gx = mx, gy = my + 512, sx = mx + 256;
+  c.fillStyle = '#e4e4e4'; c.fillRect(gx, gy, 256, 256);
+  for (let i = 0; i < 160; i++) {
+    const bx = gx + R() * 256, by = gy + R() * 256, br = 8 + R() * 44, g = c.createRadialGradient(bx, by, 0, bx, by, br);
+    g.addColorStop(0, `rgba(${R() < 0.65 ? '20,16,14' : '255,255,255'},${0.05 + R() * 0.12})`); g.addColorStop(1, 'rgba(0,0,0,0)');
+    c.fillStyle = g; c.fillRect(Math.max(gx, bx - br), Math.max(gy, by - br), Math.min(br * 2, gx + 256 - Math.max(gx, bx - br)), Math.min(br * 2, gy + 256 - Math.max(gy, by - br)));
+  }
+  for (let i = 0; i < 900; i++) { c.fillStyle = `rgba(${R() < 0.6 ? '0,0,0' : '255,255,255'},${0.05 + R() * 0.2})`; c.fillRect(gx + R() * 254, gy + R() * 254, 1 + R() * 2.5, 1 + R() * 2.5); }
+  for (let i = 0; i < 26; i++) { const dx = gx + 4 + R() * 244, dy = gy + R() * 120, dl = 30 + R() * 130, g = c.createLinearGradient(0, dy, 0, dy + dl); g.addColorStop(0, `rgba(30,20,12,${0.12 + R() * 0.2})`); g.addColorStop(1, 'rgba(30,20,12,0)'); c.fillStyle = g; c.fillRect(dx, dy, 2 + R() * 5, Math.min(dl, gy + 256 - dy)); }
+  c.fillStyle = '#d6d6d6'; c.fillRect(sx, gy, 256, 256);
+  for (let i = 0; i < 16; i++) { // ribs
+    const g = c.createLinearGradient(sx + i * 16, 0, sx + i * 16 + 16, 0); g.addColorStop(0, 'rgba(0,0,0,0.32)'); g.addColorStop(0.35, 'rgba(255,255,255,0.22)'); g.addColorStop(0.7, 'rgba(0,0,0,0.05)'); g.addColorStop(1, 'rgba(0,0,0,0.32)');
+    c.fillStyle = g; c.fillRect(sx + i * 16, gy, 16, 256);
+  }
+  for (let i = 0; i < 30; i++) { const dx = sx + 2 + R() * 248, dy = gy + R() * 200, dl = 20 + R() * 110, g = c.createLinearGradient(0, dy, 0, dy + dl); g.addColorStop(0, `rgba(96,44,16,${0.25 + R() * 0.35})`); g.addColorStop(1, 'rgba(96,44,16,0)'); c.fillStyle = g; c.fillRect(dx, dy, 2 + R() * 6, Math.min(dl, gy + 256 - dy)); }
+  for (let i = 0; i < 500; i++) { c.fillStyle = `rgba(${R() < 0.5 ? '70,34,14' : '0,0,0'},${0.1 + R() * 0.3})`; c.fillRect(sx + R() * 254, gy + R() * 254, 1 + R() * 2, 1 + R() * 2); }
   hc.drawImage(cv, mx, my, FW, FH / 2, mx / 2, my / 2, FW / 2, FH / 4);
+  hc.save(); hc.globalAlpha = 0.8; hc.drawImage(cv, mx, gy, FW, 256, mx / 2, gy / 2, FW / 2, 128); hc.restore();
+  // roughness: grime = matt with a few wiped, shinier patches; galvanised sheet = semi-gloss with matt rust
+  rc.fillStyle = '#b0b0b0'; rc.fillRect(gx / 4, gy / 4, 64, 64);
+  for (let i = 0; i < 30; i++) { rc.fillStyle = R() < 0.5 ? 'rgba(70,70,70,0.5)' : 'rgba(230,230,230,0.5)'; rc.beginPath(); rc.arc(gx / 4 + 4 + R() * 56, gy / 4 + 4 + R() * 56, 2 + R() * 7, 0, 7); rc.fill(); }
+  rc.fillStyle = '#5c5c5c'; rc.fillRect(sx / 4, gy / 4, 64, 64);
+  for (let i = 0; i < 26; i++) { rc.fillStyle = 'rgba(220,220,220,0.6)'; rc.fillRect(sx / 4 + 1 + R() * 60, gy / 4 + R() * 50, 1 + R() * 2, 4 + R() * 20); }
   hc.fillStyle = '#808080'; hc.fillRect(mx / 2, my / 2, 60, 124); // swatches stay flat
   rc.fillStyle = '#6a6a6a'; rc.fillRect(mx / 4, (my + 256) / 4, 64, 64); // pavers: damp
   for (let i = 0; i < 12; i++) { rc.fillStyle = '#2c2c2c'; rc.beginPath(); rc.arc(mx / 4 + R() * 64, (my + 256) / 4 + R() * 64, 2 + R() * 7, 0, 7); rc.fill(); } // puddled
@@ -482,6 +505,8 @@ function buildFacadeAtlas(maxAniso) {
     white: uvRect(AW, AH, mx + 40, my + 40, 32, 32, 0),
     gloss: uvRect(AW, AH, mx + 40, my + 168, 32, 32, 0),
     wall: uvRect(AW, AH, mx + 128, my, 256, 256, 4),
+    grime: uvRect(AW, AH, gx, gy, 256, 256, 8),
+    metal: uvRect(AW, AH, sx, gy, 256, 256, 8),
     pave: uvRect(AW, AH, mx, my + 256, 256, 256, 4),
   };
 }
@@ -913,7 +938,6 @@ export function buildTextures(renderer) {
     paint: buildPaint(),
     tower: buildTower(),
     sky: buildSky(),
-    env: buildEnvironment(renderer),
     veh: buildVehicleAtlas(maxAniso),
   };
 }

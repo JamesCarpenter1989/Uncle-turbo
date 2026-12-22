@@ -5,15 +5,18 @@ Built with Three.js + Rapier, played in the browser (phone landscape + gamepad),
 
 ## Status
 
-**Stage 0.5 · detail pass** — 200 m of Yaowarat Road at night with simple arcade steering (no physics yet).
+**Stage 0.6 · polish pass** — 200 m of Yaowarat Road at night with simple arcade steering (no physics yet).
 Hold the left / right half of the screen to steer (or arrow keys / WASD).
 
 Quality button (top-right) cycles **Ultra → High → Low**. Ultra is the default; if the frame rate stays
 under ~50 fps for 3 s the game steps down one tier by itself. Add `?q=ultra`, `?q=high` or `?q=low` to the
 URL to force a tier and switch the auto step-down off.
 
-- Ultra / High: PBR city sheen (normal + roughness maps), real planar reflections on the wet road, bloom.
-- Low: unlit city, sprite "reflections", no post-processing.
+- Ultra / High: multisampled HDR rendering (4x / 2x), threshold bloom, PBR city sheen, real planar
+  reflections on the wet road, clear-coated car paint reflecting a live probe of the street.
+- Low: unlit city, sprite "reflections", fixed reflection probe, no post-processing (screen MSAA only).
+
+Look tuning lives in one place: `LOOK` in `src/post.js` (exposure, bloom threshold / strength / spread, grain).
 
 No build step: plain ES modules in `src/`, Three.js r170 from jsDelivr via an import map. Everything
 (textures included) is generated in code at load time. To run locally, serve the folder with any static

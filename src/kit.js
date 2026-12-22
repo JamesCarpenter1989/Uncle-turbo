@@ -41,11 +41,15 @@ export const G = {
   ring: new THREE.TorusGeometry(1, 0.1, 8, 28),
 };
 
-/** [roughness, metalness, emissive] presets for the per-vertex PBR material (materials.js: M.veh). */
+/**
+ * [roughness, metalness, emissive, clearcoat] presets for the per-vertex PBR material (materials.js: M.veh).
+ * Car paint = a slightly metallic, fairly rough base coat under a glossy clear coat: the lacquer
+ * carries the sharp neon reflections, the base coat the colour.
+ */
 export const MAT = {
-  paint: [0.26, 0.35, 0], matte: [0.92, 0, 0], rubber: [0.82, 0, 0], plastic: [0.45, 0.05, 0],
-  chrome: [0.09, 1, 0], steel: [0.34, 0.9, 0], glass: [0.04, 0.92, 0], skin: [0.55, 0, 0],
-  vinyl: [0.38, 0.05, 0], cloth: [0.95, 0, 0], emis: [1, 0, 1], gold: [0.22, 1, 0],
+  paint: [0.36, 0.45, 0, 1], oldPaint: [0.46, 0.3, 0, 0.8], matte: [0.92, 0, 0], rubber: [0.82, 0, 0], plastic: [0.45, 0.05, 0],
+  chrome: [0.1, 1, 0], steel: [0.34, 0.9, 0], glass: [0.05, 0.9, 0], skin: [0.55, 0, 0],
+  vinyl: [0.38, 0.05, 0, 0.3], cloth: [0.95, 0, 0], emis: [1, 0, 1], gold: [0.22, 1, 0],
 };
 
 // ---------------------------------------------------------------------------
@@ -159,7 +163,8 @@ export class Batch {
     this.geoms = [];
     this.shade = o.shade ?? 0;
     this.uv = o.uv ?? null;
-    this.pbr = !!o.pbr;      // adds a per-vertex `pbr` attribute [roughness, metalness, emissive]
+    this.uvHot = o.uvHot ?? null; // uv rect for glowing parts (bright > 1.2): they stay clean, no grime
+    this.pbr = !!o.pbr;      // adds a per-vertex `pbr` attribute [roughness, metalness, emissive, clearcoat]
     this.m = o.m ?? MAT.matte;
     this.anim = !!o.anim;    // adds a per-vertex `anim` attribute (people sway, see materials.js)
   }
@@ -176,7 +181,10 @@ export class Batch {
    * Add a transformed, coloured copy of a unit primitive.
    * o: { p:[x,y,z], r:[rx,ry,rz] | q:Quaternion, s:number|[sx,sy,sz],
    *      color:hex, bright:number (HDR multiplier, >1 blooms), shade, uv:[u0,v0,u1,v1],
-   *      taper:[sx,sz] (scales the top half: car cabins, roofs) }
+   *      taper:[sx,sz] (scales the top half: car cabins, roofs),
+   *      proj: true | [z0, z1, y0, y1]  side-projected uvs (u = along Z, v = height) so a body "skin"
+   *            (panel lines, rivets, grime towards the sills) lies flat along the vehicle,
+   *      lift: metres to push the part out along its own +Z (decals: keeps them clear of the panel below) }
    */
   add(geom, o = {}) {
     const g = geom.clone();
@@ -191,6 +199,7 @@ export class Batch {
         if (pos.getY(i) > 0) pos.setXYZ(i, pos.getX(i) * o.taper[0], pos.getY(i), pos.getZ(i) * o.taper[1]);
       }
     }
+    if (o.lift) g.translate(0, 0, o.lift);
     _p.fromArray(o.p || [0, 0, 0]);
     if (o.q) _q.copy(o.q); else { const r = o.r || [0, 0, 0]; _q.setFromEuler(_e.set(r[0], r[1], r[2])); }
     if (typeof o.s === 'number') _s.setScalar(o.s); else _s.fromArray(o.s || [1, 1, 1]);
@@ -208,8 +217,16 @@ export class Batch {
     }
     g.setAttribute('color', new THREE.BufferAttribute(col, 3));
 
-    const r = o.uv || this.uv;
-    if (r) {
+    const r = o.uv || (bright > 1.2 && this.uvHot) || this.uv;
+    if (r && o.proj) {
+      const uv = g.attributes.uv, ps = g.attributes.position;
+      g.computeBoundingBox();
+      const bb = g.boundingBox, q = o.proj === true ? [bb.min.z, bb.max.z, bb.min.y, bb.max.y] : o.proj;
+      for (let i = 0; i < n; i++) {
+        const u = Math.min(1, Math.max(0, (ps.getZ(i) - q[0]) / (q[1] - q[0]))), v = Math.min(1, Math.max(0, (ps.getY(i) - q[2]) / (q[3] - q[2])));
+        uv.setXY(i, r[0] + u * (r[2] - r[0]), r[1] + v * (r[3] - r[1]));
+      }
+    } else if (r) {
       const uv = g.attributes.uv;
       // extruded shapes carry world-space uvs: flatten them so they sample the swatch
       let bad = false; for (let i = 0; i < n && !bad; i++) { const u = uv.getX(i), v = uv.getY(i); bad = u < -0.001 || u > 1.001 || v < -0.001 || v > 1.001; }
@@ -217,9 +234,9 @@ export class Batch {
       for (let i = 0; i < n; i++) uv.setXY(i, r[0] + uv.getX(i) * (r[2] - r[0]), r[1] + uv.getY(i) * (r[3] - r[1]));
     }
     if (this.pbr) {
-      const m = o.m ?? this.m, a = new Float32Array(n * 3);
-      for (let i = 0; i < n; i++) { a[i * 3] = m[0]; a[i * 3 + 1] = m[1]; a[i * 3 + 2] = m[2]; }
-      g.setAttribute('pbr', new THREE.BufferAttribute(a, 3));
+      const m = o.m ?? this.m, a = new Float32Array(n * 4);
+      for (let i = 0; i < n; i++) { a[i * 4] = m[0]; a[i * 4 + 1] = m[1]; a[i * 4 + 2] = m[2]; a[i * 4 + 3] = m[3] ?? 0; }
+      g.setAttribute('pbr', new THREE.BufferAttribute(a, 4));
     }
     if (this.anim) {
       const m = o.anim ?? [0, 0, 0, 0], a = new Float32Array(n * 4);

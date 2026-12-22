@@ -29,8 +29,9 @@ const FLAT = [-HALF_PI, 0, 0]; // rotates a PlaneGeometry to lie on the road, fa
 export function buildCity(scene, tex, M) {
   const R = rng(1888);
   const F = tex.facade, GL = tex.glow, SD = tex.sign.decals;
-  const city = new Batch({ shade: 0.45, uv: F.white });
-  const props = new Batch({ shade: 0.45, uv: F.white });   // small street clutter: not drawn in the road reflection
+  // flat-coloured parts sample a grimy painted-surface tile (never a dead-flat colour); glowing parts stay clean
+  const city = new Batch({ shade: 0.45, uv: F.grime, uvHot: F.white });
+  const props = new Batch({ shade: 0.45, uv: F.grime, uvHot: F.white });   // small street clutter: not drawn in the road reflection
   const people = new Batch({ shade: 0.4, uv: F.white, anim: true });   // standing / sitting (sway)
   const walkers = new Batch({ shade: 0.4, uv: F.white, anim: true });  // strolling: they roam the whole street, so never culled
   const signs = new Batch();
@@ -110,12 +111,12 @@ export function buildCity(scene, tex, M) {
       const bv1 = r[3] - (r[3] - r[1]) * (693 / 1024), bv0 = r[3] - (r[3] - r[1]) * (769 / 1024);
       const by0 = h * (1 - 770 / 1024), by1 = h * (1 - 692 / 1024), bh = by1 - by0, bw = w * (488 / 512);
       city.add(G.box, { p: [side * 9.84, (by0 + by1) / 2, zc], s: [0.32, bh + 0.08, bw + 0.08], color: 0x100e16, shade: 0.3 });
-      city.add(G.plane, { p: [side * 9.675, (by0 + by1) / 2, zc], r: face, s: [bw, bh, 1], uv: [bu0, bv0, bu1, bv1], bright: shop.lit ? 1.2 : 1, shade: 0 });
+      city.add(G.plane, { p: [side * 9.655, (by0 + by1) / 2, zc], r: face, s: [bw, bh, 1], uv: [bu0, bv0, bu1, bv1], bright: shop.lit ? 1.08 : 1, shade: 0 });
       // air-con condensers on brackets, with a drip pipe
       const nAC = Math.floor(R() * 3);
       for (let a = 0; a < nAC; a++) {
         const ay = by1 + 1.2 + R() * (h - by1 - 3), az = zc + (R() - 0.5) * (w - 1.4);
-        city.add(rbox(0.36, 0.56, 0.84, 0.04, 1), { p: [side * 9.78, ay, az], color: 0xb9bdb8, bright: 0.42, uv: F.gloss });
+        city.add(rbox(0.36, 0.56, 0.84, 0.04, 1), { p: [side * 9.78, ay, az], color: 0xb9bdb8, bright: 0.42, uv: F.metal });
         city.add(G.cyl, { p: [side * 9.595, ay, az - 0.12], r: [0, 0, HALF_PI], s: [0.21, 0.02, 0.21], color: 0x1a1c20, bright: 0.7 });
         city.add(G.box, { p: [side * 9.8, ay - 0.33, az], s: [0.42, 0.05, 0.7], color: 0x15131c });
         city.add(G.box, { p: [side * 9.96, ay - 1.2, az + 0.3], s: [0.03, 1.8, 0.03], color: 0x9a9a98, bright: 0.4 });
@@ -135,7 +136,7 @@ export function buildCity(scene, tex, M) {
       // rooftop clutter
       if (R() < 0.45) { // water tank on a stand
         const tx = side * (11.5 + R() * 3);
-        city.add(G.cyl, { p: [tx, h + 1.45, zc], s: [0.65, 1.3, 0.65], color: 0x3a4050, bright: 0.7, uv: F.gloss });
+        city.add(G.cyl, { p: [tx, h + 1.45, zc], s: [0.65, 1.3, 0.65], color: 0x3a4050, bright: 0.7, uv: F.metal });
         city.add(G.dome, { p: [tx, h + 2.1, zc], s: [0.65, 0.2, 0.65], color: 0x3a4050, bright: 0.8, uv: F.gloss });
         city.add(G.box, { p: [tx, h + 0.4, zc], s: [1.1, 0.8, 1.1], color: 0x17151f });
       }
@@ -155,8 +156,8 @@ export function buildCity(scene, tex, M) {
       // shop light on the pavement and the kerb lane
       const light = KIND_LIGHT[shop.kind];
       if (light) {
-        glowH(side * 8.3, zc, 4.6, w + 1.5, light, 0.12, 'dot', 0.2);
-        glowH(side * 5.2, zc + 1, 5, w + 4, light, 0.2);
+        glowH(side * 8.3, zc, 4.6, w + 1.5, light, 0.06, 'dot', 0.2);
+        glowH(side * 5.2, zc + 1, 5, w + 4, light, 0.14);
       }
       z -= w; count++;
     }
@@ -178,14 +179,15 @@ export function buildCity(scene, tex, M) {
       const x = side * (10 - out - w / 2);
       const y = vertical ? 7 + R() * 3.4 : 5.8 + R() * 3.6;
       const D = 0.34;
-      signs.add(G.plane, { p: [x, y, z], s: [w, h, 1], uv: def.uv, bright: def.solid ? 0.95 : 1.3 });
-      signs.add(G.plane, { p: [x, y, z - D], r: [0, Math.PI, 0], s: [w, h, 1], uv: def.uv, bright: def.solid ? 0.8 : 1.1 }); // back face
-      // light-box body: dark steel returns with a rim
-      city.add(rbox(w + 0.12, h + 0.12, D - 0.02, 0.04, 2), { p: [x, y, z - D / 2], color: 0x0c0a12, shade: 0.3, uv: F.gloss });
+      // faces stand 2.5 cm proud of the box (plus polygonOffset on the sign material): no z-fighting, however far away
+      signs.add(G.plane, { p: [x, y, z + 0.015], s: [w, h, 1], uv: def.uv, bright: def.solid ? 0.95 : 1.3 });
+      signs.add(G.plane, { p: [x, y, z - D - 0.015], r: [0, Math.PI, 0], s: [w, h, 1], uv: def.uv, bright: def.solid ? 0.8 : 1.1 }); // back face
+      // light-box body: dark painted sheet steel returns with a rim
+      city.add(rbox(w + 0.12, h + 0.12, D - 0.02, 0.04, 2), { p: [x, y, z - D / 2], color: 0x2a2630, shade: 0.3, uv: F.metal });
       // raised neon tube round the face
-      const tx = w / 2 + 0.03, ty = h / 2 + 0.03, tz = z + 0.05;
+      const tx = w / 2 + 0.03, ty = h / 2 + 0.03, tz = z + 0.06;
       const cn = [[x - tx, y - ty, tz], [x + tx, y - ty, tz], [x + tx, y + ty, tz], [x - tx, y + ty, tz]];
-      for (let e = 0; e < 4; e++) city.limb(cn[e], cn[(e + 1) % 4], 0.03, 0.03, { color: def.glow, bright: 2.6, shade: 0, segs: 6 });
+      for (let e = 0; e < 4; e++) city.limb(cn[e], cn[(e + 1) % 4], 0.036, 0.036, { color: def.glow, bright: 2.4, shade: 0, segs: 6 });
       // brackets back to the wall + diagonal stays + junction box
       for (const by of [y + h * 0.36, y - h * 0.36]) {
         city.add(G.box, { p: [side * (10 - (out + w * 0.5) / 2), by, z - D / 2], s: [out + w * 0.5, 0.08, 0.08], color: 0x15131c });
@@ -193,7 +195,7 @@ export function buildCity(scene, tex, M) {
       city.add(G.rod, { ...seg([side * 10, y + h * 0.5 + 1.2, z - D / 2], [x, y + h * 0.5, z - D / 2], 0.03), color: 0x0a0a0e });
       city.add(G.rod, { ...seg([side * 10, y, z - 1.6], [x + side * w * 0.3, y, z - D], 0.03), color: 0x0a0a0e });
       city.add(G.box, { p: [side * 9.9, y - h * 0.36 - 0.25, z - D / 2], s: [0.16, 0.3, 0.22], color: 0x3a3a42, bright: 0.6 });
-      glowV(x, y, z + 0.06, w * 2.2 + 1.5, h * 1.4 + 1.5, def.glow, 0.13);
+      glowV(x, y, z + 0.14, w * 2.2 + 1.5, h * 1.4 + 1.5, def.glow, 0.1);
       glowH(x * 0.8, z + 7, w * 1.5 + 1.8, 20, def.glow, 0.6);
       glowH(x * 0.55, z + 12, 1.6, 22, def.glow, 0.3);
     }

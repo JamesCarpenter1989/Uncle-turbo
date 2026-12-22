@@ -1,7 +1,7 @@
 // materials.js — the whole game shares this small set of materials.
 // City = baked lighting (painted into textures / vertex colours); on High and
 //        Ultra it also gets a PBR sheen (normal + roughness maps, env reflections).
-// Vehicles = one lit material with per-vertex roughness / metalness / emissive.
+// Vehicles = one clear-coated PBR material with per-vertex roughness / metalness / emissive / clear coat.
 import * as THREE from 'three';
 
 export function buildMaterials(tex) {
@@ -14,9 +14,9 @@ export function buildMaterials(tex) {
   // pavers catch the neon environment and the key light as you drive past.
   M.city = new THREE.MeshStandardMaterial({
     map: tex.facade.texture, vertexColors: true, normalMap: tex.facade.normal, roughnessMap: tex.facade.rough,
-    roughness: 1, metalness: 0, normalScale: new THREE.Vector2(1.1, 1.1),
+    roughness: 1, metalness: 0, normalScale: new THREE.Vector2(0.85, 0.85),
   });
-  M.city.envMapIntensity = 0.9;
+  M.city.envMapIntensity = 0.8;
   M.city.onBeforeCompile = (shader) => {
     shader.fragmentShader = shader.fragmentShader.replace(
       '#include <emissivemap_fragment>',
@@ -25,7 +25,10 @@ export function buildMaterials(tex) {
   };
   M.city.customProgramCacheKey = () => 'cityBaked';
   // Neon signs + decals. Vertex colour carries the HDR brightness (>1 blooms).
-  M.sign = new THREE.MeshBasicMaterial({ map: tex.sign.texture, vertexColors: true, alphaTest: 0.5 });
+  // polygonOffset: sign faces and road decals always win the depth test against the box / road just behind them.
+  M.sign = new THREE.MeshBasicMaterial({
+    map: tex.sign.texture, vertexColors: true, alphaTest: 0.5, alphaToCoverage: true, polygonOffset: true, polygonOffsetFactor: -1.5, polygonOffsetUnits: -3,
+  });
   // Additive glow sprites: halos, wet-road reflections, underglow. Never writes depth.
   // Additive sprites must fade to BLACK with distance (normal fog would add the
   // fog colour and wash the far street out), so patch the fog chunk.
@@ -75,37 +78,93 @@ export function buildMaterials(tex) {
   }`);
   };
   M.people.customProgramCacheKey = () => 'people';
-  M.road = new THREE.MeshBasicMaterial({ map: tex.asphalt.albedo, color: 0xa8a2d0 }); // Low tier road
+  M.road = new THREE.MeshBasicMaterial({ map: tex.asphalt.albedo, color: 0x8c86b4 }); // Low tier road
   // Road paint sits a hair above the asphalt; polygonOffset stops z-fighting far away.
   M.paintLines = new THREE.MeshBasicMaterial({
-    map: tex.paint, alphaTest: 0.5, vertexColors: true, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2,
+    map: tex.paint, alphaTest: 0.5, alphaToCoverage: true, vertexColors: true, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2,
   });
   M.tower = new THREE.MeshBasicMaterial({ map: tex.tower, vertexColors: true });
   M.sky = new THREE.MeshBasicMaterial({ map: tex.sky, side: THREE.BackSide, fog: false, depthWrite: false });
-  // Vehicles: ONE lit material for everything. Roughness / metalness / emissive
-  // come from the per-vertex `pbr` attribute (kit.js MAT presets), colour from
-  // vertex colours x the vehicle atlas. So paint, chrome, glass, rubber, skin
-  // and lamps all live in a single mesh per vehicle.
-  M.veh = pbrPatch(new THREE.MeshStandardMaterial({ map: tex.veh.texture, vertexColors: true }));
-  M.vehGlass = pbrPatch(new THREE.MeshStandardMaterial({
-    map: tex.veh.texture, vertexColors: true, transparent: true, opacity: 0.34, depthWrite: false, side: THREE.DoubleSide,
-  }));
-  M.vehGlass.envMapIntensity = 2.2;
+  // Vehicles: ONE lit material for everything. Roughness / metalness / emissive /
+  // clear coat come from the per-vertex `pbr` attribute (kit.js MAT presets), colour
+  // from vertex colours x the vehicle atlas, surface relief + roughness breakup from
+  // the atlas' detail map. So lacquered paint, chrome, glass, rubber, skin and lamps
+  // all live in a single mesh per vehicle. Reflections: two PMREM probes of the real
+  // street, cross-faded (probe.js), so the neon slides over the bodywork as you drive.
+  M.envMix = { value: 0 };
+  M.envB = { value: null };
+  M.probeA = { value: new THREE.Vector3() }; M.probeB = { value: new THREE.Vector3() }; // where each probe was captured
+  M.envBox = { value: 0 };                                                              // 1 = parallax-correct the probes
+  const vehOpts = () => ({
+    map: tex.veh.texture, normalMap: tex.veh.detail, normalScale: new THREE.Vector2(1, 1), vertexColors: true,
+    clearcoat: 1, clearcoatRoughness: 0.05,
+  });
+  M.veh = pbrPatch(new THREE.MeshPhysicalMaterial(vehOpts()), M);
+  M.veh.envMapIntensity = 2.0;
+  M.vehGlass = pbrPatch(new THREE.MeshPhysicalMaterial({ ...vehOpts(), clearcoat: 0, transparent: true, opacity: 0.36, depthWrite: false, side: THREE.DoubleSide }), M);
+  M.vehGlass.envMapIntensity = 2.0;
+  /** a / b = PMREM textures of the same size; vehicles show mix(a, b, M.envMix.value). */
+  M.setVehicleEnv = (a, b) => { M.veh.envMap = M.vehGlass.envMap = a; M.envB.value = b || a; };
+  /** Low tier: no clear-coat layer (one reflection lookup less per pixel). */
+  M.setVehicleQuality = (lit) => { const cc = lit ? 1 : 0; if (M.veh.clearcoat !== cc) { M.veh.clearcoat = cc; M.veh.needsUpdate = true; } };
   return M;
 }
 
-/** Read roughness / metalness / emissive from the `pbr` vertex attribute. */
-export function pbrPatch(mat) {
+/** Per-vertex roughness / metalness / emissive / clear coat (`pbr` attribute) + detail map + cross-faded environment. */
+export function pbrPatch(mat, M) {
+  const C = THREE.ShaderChunk;
   mat.onBeforeCompile = (shader) => {
+    shader.uniforms.envMapB = M.envB;
+    shader.uniforms.uEnvMix = M.envMix;
+    shader.uniforms.uProbeA = M.probeA; shader.uniforms.uProbeB = M.probeB; shader.uniforms.uEnvBox = M.envBox;
     shader.vertexShader = shader.vertexShader
-      .replace('#include <common>', '#include <common>\nattribute vec3 pbr;\nvarying vec3 vPbr;')
+      .replace('#include <common>', '#include <common>\nattribute vec4 pbr;\nvarying vec4 vPbr;')
       .replace('#include <begin_vertex>', '#include <begin_vertex>\n  vPbr = pbr;');
     shader.fragmentShader = shader.fragmentShader
-      .replace('#include <common>', '#include <common>\nvarying vec3 vPbr;')
-      .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\n  roughnessFactor = vPbr.x;')
+      .replace('#include <common>', '#include <common>\nvarying vec4 vPbr;\nuniform float uEnvMix;')
+      // detail map blue = roughness multiplier (0.5 = x1)
+      .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\n  roughnessFactor = clamp( vPbr.x * texture2D( normalMap, vNormalMapUv ).b * 2.0, 0.045, 1.0 );')
       .replace('#include <metalnessmap_fragment>', '#include <metalnessmap_fragment>\n  metalnessFactor = vPbr.y;')
-      .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\n  totalEmissiveRadiance += diffuseColor.rgb * vPbr.z;\n  diffuseColor.rgb *= 1.0 - min(vPbr.z, 1.0);');
+      // detail map red/green = normal xy (z is rebuilt, blue is taken)
+      .replace('#include <normal_fragment_maps>', C.normal_fragment_maps.replace(
+        'vec3 mapN = texture2D( normalMap, vNormalMapUv ).xyz * 2.0 - 1.0;',
+        'vec3 mapN = vec3( texture2D( normalMap, vNormalMapUv ).xy * 2.0 - 1.0, 0.0 );\n\tmapN.z = sqrt( max( 1.0 - dot( mapN.xy, mapN.xy ), 0.04 ) );'))
+      // the lacquer follows the panel relief a little (hammered panels break the highlight up)
+      .replace('#include <clearcoat_normal_fragment_maps>', '#include <clearcoat_normal_fragment_maps>\n#ifdef USE_CLEARCOAT\n  clearcoatNormal = normalize( mix( nonPerturbedNormal, normal, 0.3 ) );\n#endif')
+      // (lacquer F0 raised from 0.04 to 0.1: an arcade cheat so the neon reads in the paint head-on, not only at grazing angles)
+      .replace('#include <lights_physical_fragment>', C.lights_physical_fragment.replace('material.clearcoat = clearcoat;', 'material.clearcoat = clearcoat * vPbr.w;').replace('material.clearcoatF0 = vec3( 0.04 );', 'material.clearcoatF0 = vec3( 0.1 );'))
+      .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\n  totalEmissiveRadiance += diffuseColor.rgb * vPbr.z;\n  diffuseColor.rgb *= 1.0 - min(vPbr.z, 1.0);')
+      // Two environment probes, cross-faded. Reflections are parallax-corrected against a box
+      // the size of the street (facades at x = +-10.3, road at y = 0), so signs and shopfronts
+      // slide over the paint at the right speed as the vehicle moves between probe captures,
+      // and the two probes agree with each other while they cross-fade (no ghosting).
+      .replace('#include <envmap_physical_pars_fragment>', `#ifdef ENVMAP_TYPE_CUBE_UV
+  uniform sampler2D envMapB;
+  uniform vec3 uProbeA, uProbeB;
+  uniform float uEnvBox;
+  vec3 utBox( vec3 dir, vec3 wp, vec3 probe ) {
+    vec3 d = dir + step( abs( dir ), vec3( 1e-5 ) ) * 1e-5;
+    vec3 bmin = vec3( -10.3, -0.02, probe.z - 90.0 ), bmax = vec3( 10.3, 45.0, probe.z + 90.0 );
+    vec3 t = max( ( bmax - wp ) / d, ( bmin - wp ) / d );
+    return normalize( wp + d * max( min( t.x, min( t.y, t.z ) ), 0.0 ) - probe );
+  }
+  vec4 utEnv( vec3 dir, float rough ) {
+    vec4 a = textureCubeUV( envMap, dir, rough );
+    if ( uEnvMix > 0.002 ) a = mix( a, textureCubeUV( envMapB, dir, rough ), uEnvMix );
+    return a;
+  }
+  vec4 utEnvRefl( vec3 dir, float rough ) {
+    if ( uEnvBox < 0.5 ) return textureCubeUV( envMap, dir, rough );
+    vec3 wp = cameraPosition + ( vec4( - vViewPosition, 0.0 ) * viewMatrix ).xyz;
+    vec4 a = textureCubeUV( envMap, utBox( dir, wp, uProbeA ), rough );
+    if ( uEnvMix > 0.002 ) a = mix( a, textureCubeUV( envMapB, utBox( dir, wp, uProbeB ), rough ), uEnvMix );
+    return a;
+  }
+#endif
+` + C.envmap_physical_pars_fragment
+        .replace('textureCubeUV( envMap, envMapRotation * worldNormal, 1.0 )', 'utEnv( envMapRotation * worldNormal, 1.0 )')
+        .replace('textureCubeUV( envMap, envMapRotation * reflectVec, roughness )', 'utEnvRefl( envMapRotation * reflectVec, roughness )'));
   };
-  mat.customProgramCacheKey = () => 'pbrPatch';
+  mat.customProgramCacheKey = () => 'pbrPatch4';
   return mat;
 }

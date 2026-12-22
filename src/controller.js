@@ -45,8 +45,10 @@ export class ArcadeController {
     // three-wheelers lean OUT of the corner; plus a little engine shake
     const k = Math.min(1, this.speed / this.cruise);
     body.rotation.z = this.steer * 0.07 * k;
-    body.rotation.x = Math.sin(this.time * 31) * 0.0035 * k;
-    body.position.y = Math.abs(Math.sin(this.time * 17)) * 0.008 * k;
+    // (cosmetic only, kept very small and smooth: a hard 8 mm bounce moved the whole model by more
+    // than a pixel five times a second, which read as the lamps and LED strips flickering)
+    body.rotation.x = Math.sin(this.time * 23) * 0.0007 * k;
+    body.position.y = (0.5 + 0.5 * Math.sin(this.time * 15)) * 0.0014 * k;
     steer.rotation.y = -this.steer * 0.3;
     if (wheels) { // separate wheel meshes: spin with distance travelled
       wheels.front.rotation.x = -this.odo / wheelRadius.front;

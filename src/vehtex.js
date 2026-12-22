@@ -1,11 +1,13 @@
-// vehtex.js — the VEHICLE atlas (2048x2048) + the procedural night environment.
+// vehtex.js — the VEHICLE atlas (2048x2048): albedo + a matching detail map.
 // Every vehicle part (paint, chrome, glass, lamps, seats, skin, number plates)
-// samples this one texture, so a whole vehicle is a single draw call.
-// Flat-coloured parts sample the white swatch and take their colour from
-// vertex colours; everything else is a named rect in `rects`.
-import * as THREE from 'three';
+// samples these two textures, so a whole vehicle is a single draw call.
+//   texture  sRGB albedo. Flat parts sample the white swatch and take their colour
+//            from vertex colours; body shells sample a greyscale "skin" (panel lines,
+//            rivets, grime towards the sills) that multiplies the vertex colour.
+//   detail   linear: RG = tangent-space normal (orange peel, hammered panels, rivets,
+//            seams, pressed ribs), B = roughness multiplier (0.5 = x1; grime is rougher).
 import { rng, pick } from './kit.js';
-import { mk, toTex, uvRect, fit, neonText, FONT } from './textures.js';
+import { mk, toTex, dataTex, heightToNormal, uvRect, fit, neonText, FONT } from './textures.js';
 
 const PINK = '#ff2e9a', CYAN = '#2ff3ff', GREEN = '#3dff8a';
 
@@ -323,7 +325,215 @@ export function buildVehicleAtlas(maxAniso) {
     bands.forEach((col, i) => { c.fillStyle = col; c.fillRect(x, y + i * (h / 6), w, h / 6 + 1); });
     rect('flag', x, y, w, h);
   }
-  return { texture: toTex(cv, { aniso: Math.min(8, maxAniso) }), rects: D };
+  // ==== body skins, stickers + the detail (normal / roughness) map ==============
+  const [hv, h] = mk(S, S), [rv, r] = mk(S, S);
+  h.fillStyle = '#808080'; h.fillRect(0, 0, S, S);
+  r.fillStyle = '#808080'; r.fillRect(0, 0, S, S);
+  // relief for the pictures that are already in the atlas (tufted vinyl, chequer plate, tread, grille, lenses, plates)
+  const relief = (key, x, y, w, hh, a) => { void key; h.save(); h.globalAlpha = a; h.drawImage(cv, x, y, w, hh, x, y, w, hh); h.restore(); };
+  relief('tuft', 0, 400, 512, 512, 0.8); relief('chequer', 930, 920, 256, 256, 0.9); relief('tread', 1470, 1170, 256, 64, 0.9);
+  relief('grille', 1200, 1170, 256, 128, 0.9); relief('lenses', 520, 920, 400, 128, 0.35);
+  relief('plates', 0, 80, 776, 128, 0.3); relief('door', 1200, 920, 256, 128, 0.12);
+  r.fillStyle = '#5a5a5a'; r.fillRect(520, 920, 400, 128);          // lenses: glossy
+  r.fillStyle = '#a8a8a8'; r.fillRect(0, 400, 512, 512);            // vinyl: a little duller in the seams
+  const P = { c, h, r, R };
+  paintSkin(P, D, S, 'skinPaint', 520, 1310, 512, 512, { len: 3.0, hgt: 3.0, grime: 0.16 });
+  paintSkin(P, D, S, 'skinBus', 800, 662, 1024, 248, { len: 10.5, hgt: 2.72, grime: 0.24, bus: true });
+  paintSkin(P, D, S, 'skinTaxi', 1040, 1310, 768, 256, { len: 4.54, hgt: 0.75, grime: 0.34, arches: [-1.42, 1.38], seams: [-2.0, -0.86, 0.27, 1.28, 1.98], crease: 0.74, flap: 1.72 });
+  paintSkin(P, D, S, 'skinSong', 1040, 1576, 768, 256, { len: 4.89, hgt: 0.74, grime: 0.38, arches: [-1.55, 1.45], seams: [-2.1, -1.36, -0.42], ribs: [-0.3, 2.3], rust: 1 });
+  paintSkin(P, D, S, 'skinTuk', 1040, 1842, 512, 200, { len: 1.4, hgt: 0.68, grime: 0.3, rivets: true, swage: 0.5, rust: 0.4 });
+  paintGrain(P, D, S, 'grain', 1820, 1310, 128);
+  paintStickers(P, D, S);
+  const detail = dataTex(heightToNormal(hv, 2.4, false, rv), { aniso: Math.min(4, maxAniso) });
+  return { texture: toTex(cv, { aniso: Math.min(8, maxAniso) }), detail, rects: D };
+}
+
+/**
+ * One body skin: greyscale paint (multiplies the vertex colour) with orange peel, panel seams,
+ * rivets, dents, scratches, chips and road grime rising from the sills. u = along the vehicle,
+ * v = height (canvas bottom = sill). o.len / o.hgt = metres covered, so features can be placed
+ * in vehicle coordinates (z from -len/2, y from the bottom of the shell).
+ */
+function paintSkin(P, D, S, key, x, y, w, hh, o) {
+  const { c, h, r, R } = P;
+  const X = (z) => x + ((z + o.len / 2) / o.len) * w, Y = (m) => y + hh - (m / o.hgt) * hh, px = w / o.len;
+  for (const k of [c, h, r]) { k.save(); k.beginPath(); k.rect(x - 4, y - 4, w + 8, hh + 8); k.clip(); }
+  c.fillStyle = '#f1f1f1'; c.fillRect(x - 4, y - 4, w + 8, hh + 8);
+  // paint mottling: big soft blotches, sun-faded patches
+  for (let i = 0; i < 70; i++) {
+    const bx = x + R() * w, by = y + R() * hh, br = 14 + R() * 60;
+    const g = c.createRadialGradient(bx, by, 0, bx, by, br), dark = R() < 0.6;
+    g.addColorStop(0, dark ? `rgba(0,0,0,${0.02 + R() * 0.035})` : `rgba(255,255,255,${0.04 + R() * 0.05})`); g.addColorStop(1, 'rgba(0,0,0,0)');
+    c.fillStyle = g; c.fillRect(bx - br, by - br, br * 2, br * 2);
+  }
+  // orange peel (fine) + a few broad shallow dents
+  const peel = c.createImageData(64, 64), [pv, pc] = mk(64, 64);
+  for (let i = 0; i < 4096; i++) { const v = 128 + (R() - 0.5) * (o.bus ? 46 : 30); peel.data[i * 4] = peel.data[i * 4 + 1] = peel.data[i * 4 + 2] = v; peel.data[i * 4 + 3] = 255; }
+  pc.putImageData(peel, 0, 0);
+  h.save(); h.globalAlpha = 0.5; h.translate(x, y); h.scale(1.5, 1.5); h.fillStyle = h.createPattern(pv, 'repeat'); h.fillRect(-4, -4, w / 1.5 + 8, hh / 1.5 + 8); h.restore();
+  for (let i = 0; i < (o.bus ? 16 : 5); i++) {
+    const bx = x + R() * w, by = y + hh * (0.25 + R() * 0.7), br = 16 + R() * 40;
+    const g = h.createRadialGradient(bx, by, 0, bx, by, br); g.addColorStop(0, 'rgba(70,70,70,0.5)'); g.addColorStop(1, 'rgba(128,128,128,0)');
+    h.fillStyle = g; h.fillRect(bx - br, by - br, br * 2, br * 2);
+  }
+  const seam = (x0, y0, x1, y1, lw = 2) => {
+    c.strokeStyle = 'rgba(0,0,0,0.62)'; c.lineWidth = lw; c.beginPath(); c.moveTo(x0, y0); c.lineTo(x1, y1); c.stroke();
+    c.strokeStyle = 'rgba(255,255,255,0.22)'; c.lineWidth = 1; c.beginPath(); c.moveTo(x0 + 1.5, y0 + 1.5); c.lineTo(x1 + 1.5, y1 + 1.5); c.stroke();
+    h.strokeStyle = '#1c1c1c'; h.lineWidth = lw + 1.5; h.beginPath(); h.moveTo(x0, y0); h.lineTo(x1, y1); h.stroke();
+    r.strokeStyle = '#d8d8d8'; r.lineWidth = lw + 3; r.beginPath(); r.moveTo(x0, y0); r.lineTo(x1, y1); r.stroke();
+  };
+  const rivet = (rx, ry, rad = 2.6) => {
+    const g = h.createRadialGradient(rx, ry, 0, rx, ry, rad * 1.5); g.addColorStop(0, '#ffffff'); g.addColorStop(0.6, '#d0d0d0'); g.addColorStop(1, 'rgba(128,128,128,0)');
+    h.fillStyle = g; h.fillRect(rx - rad * 2, ry - rad * 2, rad * 4, rad * 4);
+    c.fillStyle = 'rgba(0,0,0,0.3)'; c.beginPath(); c.arc(rx + 0.8, ry + 0.9, rad, 0, 7); c.fill();
+    c.fillStyle = 'rgba(255,255,255,0.5)'; c.beginPath(); c.arc(rx - 0.5, ry - 0.6, rad * 0.55, 0, 7); c.fill();
+  };
+  const streak = (sx, sy, len, a = 0.2, wd = 3) => {
+    const g = c.createLinearGradient(0, sy, 0, sy + len); g.addColorStop(0, `rgba(20,14,10,${a})`); g.addColorStop(1, 'rgba(20,14,10,0)');
+    c.fillStyle = g; c.fillRect(sx, sy, wd, len);
+    const g2 = r.createLinearGradient(0, sy, 0, sy + len); g2.addColorStop(0, 'rgba(230,230,230,0.6)'); g2.addColorStop(1, 'rgba(230,230,230,0)');
+    r.fillStyle = g2; r.fillRect(sx, sy, wd, len);
+  };
+  if (o.bus) {
+    // hammered lower panels: a field of overlapping dimples between the sill and the waist rail
+    const y0 = Y(1.06), y1 = Y(0.16);
+    for (let i = 0; i < 5200; i++) {
+      const bx = x + R() * w, by = y0 + R() * (y1 - y0), br = 3 + R() * 4.5;
+      const g = h.createRadialGradient(bx, by, 0, bx, by, br); g.addColorStop(0, 'rgba(60,60,60,0.4)'); g.addColorStop(0.7, 'rgba(146,146,146,0.2)'); g.addColorStop(1, 'rgba(128,128,128,0)');
+      h.fillStyle = g; h.fillRect(bx - br, by - br, br * 2, br * 2);
+    }
+    for (let i = 0; i < 1400; i++) { c.fillStyle = `rgba(${R() < 0.5 ? '0,0,0' : '255,255,255'},${0.02 + R() * 0.035})`; c.beginPath(); c.arc(x + R() * w, y0 + R() * (y1 - y0), 2 + R() * 3, 0, 7); c.fill(); }
+    // riveted panels: vertical seams between the windows, rails at the waist, the cant rail and the sill
+    for (let z = -o.len / 2 + 0.5; z < o.len / 2; z += 1.3) {
+      seam(X(z), Y(2.5), X(z), Y(0.14));
+      for (let m = 0.24; m < 2.5; m += 0.115) if (m < 1.24 || m > 2.24) { rivet(X(z) - 5, Y(m)); rivet(X(z) + 5, Y(m)); }
+    }
+    for (const m of [0.2, 1.06, 1.2, 2.3, 2.46]) { seam(x - 4, Y(m), x + w + 4, Y(m), m === 1.06 ? 3 : 2); for (let rx = x + 5; rx < x + w; rx += 11.6) rivet(rx, Y(m) + (m > 1.3 ? 5 : -5)); }
+    // hatches: engine bay, battery box, fuel filler; a patched panel
+    for (const [z, m, pw, ph] of [[4.1, 0.62, 0.95, 0.5], [-1.2, 0.56, 0.6, 0.36], [1.7, 0.6, 0.34, 0.3], [-4.3, 0.7, 0.5, 0.34]]) {
+      c.strokeStyle = 'rgba(0,0,0,0.6)'; c.lineWidth = 2; c.strokeRect(X(z) - (pw * px) / 2, Y(m) - (ph * px) / 2, pw * px, ph * px);
+      h.strokeStyle = '#202020'; h.lineWidth = 3; h.strokeRect(X(z) - (pw * px) / 2, Y(m) - (ph * px) / 2, pw * px, ph * px);
+      h.fillStyle = 'rgba(160,160,160,0.5)'; h.fillRect(X(z) - (pw * px) / 2, Y(m) - (ph * px) / 2, pw * px, ph * px);
+      for (let k = 0; k < 4; k++) { c.fillStyle = 'rgba(0,0,0,0.5)'; c.fillRect(X(z) - pw * px * 0.3, Y(m) - ph * px * 0.3 + k * 7, pw * px * 0.6, 2.5); h.fillStyle = '#383838'; h.fillRect(X(z) - pw * px * 0.3, Y(m) - ph * px * 0.3 + k * 7, pw * px * 0.6, 3); }
+    }
+    // rain streaks from the gutter and the window sills
+    for (let i = 0; i < 90; i++) streak(x + R() * w, Y(R() < 0.5 ? 2.46 : 1.24), 20 + R() * 70, 0.1 + R() * 0.2, 2 + R() * 4);
+  }
+  for (const z of o.seams || []) seam(X(z), y - 4, X(z), y + hh + 4);
+  if (o.crease) { // pressed swage line along the flank + sill seam
+    h.strokeStyle = 'rgba(210,210,210,0.8)'; h.lineWidth = 5; h.beginPath(); h.moveTo(x - 4, Y(o.hgt * o.crease)); h.lineTo(x + w + 4, Y(o.hgt * o.crease)); h.stroke();
+    c.strokeStyle = 'rgba(255,255,255,0.16)'; c.lineWidth = 3; c.beginPath(); c.moveTo(x - 4, Y(o.hgt * o.crease) - 2); c.lineTo(x + w + 4, Y(o.hgt * o.crease) - 2); c.stroke();
+    c.strokeStyle = 'rgba(0,0,0,0.22)'; c.beginPath(); c.moveTo(x - 4, Y(o.hgt * o.crease) + 3); c.lineTo(x + w + 4, Y(o.hgt * o.crease) + 3); c.stroke();
+    seam(x - 4, Y(o.hgt * 0.2), x + w + 4, Y(o.hgt * 0.2), 1.5);
+  }
+  if (o.flap) { c.strokeStyle = 'rgba(0,0,0,0.55)'; c.lineWidth = 1.5; c.strokeRect(X(o.flap), Y(o.hgt * 0.92), 0.15 * px, 0.13 * px); h.strokeStyle = '#282828'; h.lineWidth = 2.5; h.strokeRect(X(o.flap), Y(o.hgt * 0.92), 0.15 * px, 0.13 * px); }
+  if (o.ribs) { // pressed ribs of a pick-up bed
+    for (let z = o.ribs[0]; z < o.ribs[1]; z += 0.26) {
+      const g = h.createLinearGradient(X(z), 0, X(z) + 0.11 * px, 0); g.addColorStop(0, 'rgba(128,128,128,0)'); g.addColorStop(0.5, 'rgba(235,235,235,0.9)'); g.addColorStop(1, 'rgba(128,128,128,0)');
+      h.fillStyle = g; h.fillRect(X(z), Y(o.hgt * 0.86), 0.11 * px, hh * 0.62);
+      c.fillStyle = 'rgba(0,0,0,0.14)'; c.fillRect(X(z) + 0.1 * px, Y(o.hgt * 0.86), 2, hh * 0.62);
+      c.fillStyle = 'rgba(255,255,255,0.12)'; c.fillRect(X(z) + 0.03 * px, Y(o.hgt * 0.86), 2, hh * 0.62);
+    }
+    seam(X(o.ribs[0] - 0.06), Y(o.hgt * 0.93), X(o.ribs[1] + 0.06), Y(o.hgt * 0.93));
+  }
+  if (o.rivets) { // tuk-tuk tub: rolled top edge, a pressed panel, rivets along both
+    for (const m of [o.hgt * 0.9, o.hgt * 0.14]) { seam(x - 4, Y(m), x + w + 4, Y(m), 1.5); for (let rx = x + 8; rx < x + w; rx += 26) rivet(rx, Y(m) + 7, 3); }
+  }
+  if (o.swage) {
+    h.strokeStyle = 'rgba(215,215,215,0.85)'; h.lineWidth = 7; h.strokeRect(x + w * 0.08, Y(o.hgt * 0.8), w * 0.84, hh * 0.56);
+    c.strokeStyle = 'rgba(0,0,0,0.16)'; c.lineWidth = 2; c.strokeRect(x + w * 0.08 + 3, Y(o.hgt * 0.8) + 3, w * 0.84, hh * 0.56);
+  }
+  // scratches + stone chips
+  for (let i = 0; i < (o.bus ? 60 : 22); i++) {
+    const sx = x + R() * w, sy = y + hh * (0.2 + R() * 0.75), len = 10 + R() * 60, a = (R() - 0.5) * 0.5;
+    c.strokeStyle = `rgba(255,255,255,${0.1 + R() * 0.16})`; c.lineWidth = 0.8 + R(); c.beginPath(); c.moveTo(sx, sy); c.lineTo(sx + Math.cos(a) * len, sy + Math.sin(a) * len); c.stroke();
+    r.strokeStyle = '#c8c8c8'; r.lineWidth = 2; r.beginPath(); r.moveTo(sx, sy); r.lineTo(sx + Math.cos(a) * len, sy + Math.sin(a) * len); r.stroke();
+  }
+  for (let i = 0; i < (o.bus ? 260 : 90) * (1 + (o.rust || 0)); i++) {
+    const t = R() * R(), sx = x + R() * w, sy = y + hh - t * hh * 0.9, rad = 0.8 + R() * (o.rust ? 3.4 : 2.2);
+    c.fillStyle = R() < 0.5 + (o.rust || 0) * 0.3 ? `rgba(70,34,16,${0.5 + R() * 0.4})` : `rgba(18,18,20,${0.4 + R() * 0.4})`;
+    c.beginPath(); c.arc(sx, sy, rad, 0, 7); c.fill();
+    h.fillStyle = '#585858'; h.beginPath(); h.arc(sx, sy, rad, 0, 7); h.fill();
+    r.fillStyle = '#f0f0f0'; r.beginPath(); r.arc(sx, sy, rad + 1, 0, 7); r.fill();
+  }
+  // spray thrown up behind the wheels
+  for (const z of o.arches || (o.bus ? [-3.3, 3.0] : [])) {
+    const ax = X(z), rad = (o.bus ? 1.25 : 0.62) * px;
+    for (const [k, col] of [[c, 'rgba(26,20,16,0.6)'], [r, 'rgba(245,245,245,0.9)']]) {
+      const g = k.createRadialGradient(ax + rad * 0.25, y + hh, rad * 0.35, ax + rad * 0.25, y + hh, rad * 1.5); g.addColorStop(0, col); g.addColorStop(1, 'rgba(0,0,0,0)');
+      k.fillStyle = g; k.fillRect(ax - rad * 1.5, y, rad * 3.4, hh + 4);
+    }
+  }
+  // road grime: dark, matt band rising from the sill, uneven along the length
+  const gh = hh * o.grime;
+  for (let i = 0; i < w + 8; i += 4) {
+    const t = gh * (0.75 + 0.5 * Math.sin(i * 0.021 + o.len) * Math.sin(i * 0.007) + R() * 0.25);
+    const g = c.createLinearGradient(0, y + hh + 4 - t, 0, y + hh + 4); g.addColorStop(0, 'rgba(24,18,14,0)'); g.addColorStop(1, 'rgba(24,18,14,0.72)');
+    c.fillStyle = g; c.fillRect(x - 4 + i, y + hh + 4 - t, 4, t);
+    const g2 = r.createLinearGradient(0, y + hh + 4 - t, 0, y + hh + 4); g2.addColorStop(0, 'rgba(250,250,250,0)'); g2.addColorStop(1, 'rgba(250,250,250,0.95)');
+    r.fillStyle = g2; r.fillRect(x - 4 + i, y + hh + 4 - t, 4, t);
+  }
+  // roughness breakup everywhere: wiped / dusty patches
+  for (let i = 0; i < 60; i++) {
+    const bx = x + R() * w, by = y + R() * hh, br = 10 + R() * 50, g = r.createRadialGradient(bx, by, 0, bx, by, br);
+    g.addColorStop(0, R() < 0.5 ? 'rgba(190,190,190,0.5)' : 'rgba(96,96,96,0.5)'); g.addColorStop(1, 'rgba(128,128,128,0)');
+    r.fillStyle = g; r.fillRect(bx - br, by - br, br * 2, br * 2);
+  }
+  for (const k of [c, h, r]) k.restore();
+  D[key] = uvRect(S, S, x, y, w, hh, 2);
+}
+
+/** Fine pebble grain for plastics, rubber and bare steel: stops bumpers and trim looking like flat colour. */
+function paintGrain(P, D, S, key, x, y, w) {
+  const { c, h, r, R } = P;
+  c.fillStyle = '#eeeeee'; c.fillRect(x - 4, y - 4, w + 8, w + 8);
+  const ci = c.getImageData(x - 4, y - 4, w + 8, w + 8), hi = h.getImageData(x - 4, y - 4, w + 8, w + 8), ri = r.getImageData(x - 4, y - 4, w + 8, w + 8);
+  for (let i = 0; i < ci.data.length; i += 4) {
+    const n = R(), v = 205 + n * 50, hh = 128 + (R() - 0.5) * 80, rr = 120 + R() * 60;
+    ci.data[i] = ci.data[i + 1] = ci.data[i + 2] = v; hi.data[i] = hi.data[i + 1] = hi.data[i + 2] = hh; ri.data[i] = ri.data[i + 1] = ri.data[i + 2] = rr;
+  }
+  c.putImageData(ci, x - 4, y - 4); h.putImageData(hi, x - 4, y - 4); r.putImageData(ri, x - 4, y - 4);
+  for (let i = 0; i < 26; i++) { // scuffs
+    const bx = x + R() * w, by = y + R() * w, br = 5 + R() * 18, g = c.createRadialGradient(bx, by, 0, bx, by, br);
+    g.addColorStop(0, `rgba(${R() < 0.5 ? '0,0,0' : '255,255,255'},0.12)`); g.addColorStop(1, 'rgba(0,0,0,0)'); c.fillStyle = g; c.fillRect(bx - br, by - br, br * 2, br * 2);
+  }
+  D[key] = uvRect(S, S, x, y, w, w, 2);
+}
+
+/** Route number roundel + the stickers every Bangkok vehicle collects. Slightly raised, glossy vinyl. */
+function paintStickers(P, D, S) {
+  const { c, h, r } = P;
+  c.textAlign = 'center'; c.textBaseline = 'middle';
+  const put = (key, x, y, w, hh, fn) => {
+    c.save(); c.beginPath(); c.rect(x, y, w, hh); c.clip(); fn(); c.restore();
+    h.fillStyle = '#b4b4b4'; h.fillRect(x + 2, y + 2, w - 4, hh - 4);
+    r.fillStyle = '#4c4c4c'; r.fillRect(x, y, w, hh);
+    D[key] = uvRect(S, S, x, y, w, hh, 1);
+  };
+  put('num25', 1820, 1450, 128, 128, () => { // route number panel
+    c.fillStyle = '#f4f0e4'; c.fillRect(1820, 1450, 128, 128);
+    c.strokeStyle = '#b0121a'; c.lineWidth = 8; c.strokeRect(1826, 1456, 116, 116);
+    c.fillStyle = '#b0121a'; c.font = FONT(84); c.fillText('25', 1884, 1518);
+  });
+  put('stkSafe', 1840, 662, 200, 72, () => { // "safety first"
+    c.fillStyle = '#ffd21a'; c.fillRect(1840, 662, 200, 72); c.strokeStyle = '#111'; c.lineWidth = 5; c.strokeRect(1844, 666, 192, 64);
+    c.fillStyle = '#111'; fit(c, 'ปลอดภัยไว้ก่อน', 176, 34); c.fillText('ปลอดภัยไว้ก่อน', 1940, 700);
+  });
+  put('stkLove', 1840, 740, 200, 72, () => { // "I love Yaowarat"
+    c.fillStyle = '#f6f6f2'; c.fillRect(1840, 740, 200, 72);
+    c.fillStyle = '#d0142a'; fit(c, 'รัก ♥ เยาวราช', 180, 36); c.fillText('รัก ♥ เยาวราช', 1940, 778);
+  });
+  put('stkGas', 1840, 818, 94, 94, () => { // gas-fuelled vehicle diamond
+    c.fillStyle = '#12a04a'; c.fillRect(1840, 818, 94, 94);
+    c.save(); c.translate(1887, 865); c.rotate(Math.PI / 4); c.fillStyle = '#f6f6f2'; c.fillRect(-30, -30, 60, 60); c.restore();
+    c.fillStyle = '#12a04a'; c.font = FONT(30); c.fillText('NGV', 1887, 867);
+  });
+  put('stkYant', 1944, 818, 94, 94, () => { // lucky yantra
+    c.fillStyle = '#b0121a'; c.fillRect(1944, 818, 94, 94);
+    c.strokeStyle = '#ffd24a'; c.lineWidth = 3;
+    for (let i = -1; i <= 1; i++) { c.beginPath(); c.moveTo(1991 + i * 22 - 10, 886); c.lineTo(1991 + i * 22, 850 + Math.abs(i) * 10); c.lineTo(1991 + i * 22 + 10, 886); c.stroke(); }
+    c.fillStyle = '#ffd24a'; c.font = FONT(15, 700); c.fillText('เฮง เฮง เฮง', 1991, 898); c.beginPath(); c.arc(1991, 836, 6, 0, 7); c.stroke();
+  });
 }
 
 function rr(c, x, y, w, h, r) {
@@ -333,45 +543,4 @@ function rr(c, x, y, w, h, r) {
 function shadeCss(hex, k) {
   const n = parseInt(hex.slice(1), 16);
   return `rgb(${Math.round(((n >> 16) & 255) * k)},${Math.round(((n >> 8) & 255) * k)},${Math.round((n & 255) * k)})`;
-}
-
-/**
- * Procedural night environment -> PMREM cube map, so chrome, glass and car
- * paint reflect a street of neon: a dark purple sky, rows of coloured sign
- * boxes down both sides, sodium lamps overhead and a dim wet road below.
- */
-export function buildEnvironment(renderer) {
-  const scene = new THREE.Scene();
-  const R = rng(9);
-  const sky = new THREE.SphereGeometry(60, 24, 12);
-  const col = new Float32Array(sky.attributes.position.count * 3), cc = new THREE.Color();
-  for (let i = 0; i < sky.attributes.position.count; i++) {
-    const y = sky.attributes.position.getY(i) / 60;
-    if (y > 0) cc.setRGB(0.05 + 0.22 * (1 - y), 0.02 + 0.05 * (1 - y), 0.12 + 0.22 * (1 - y));
-    else cc.setRGB(0.05 + 0.1 * (1 + y), 0.02, 0.08 + 0.1 * (1 + y));
-    col.set([cc.r, cc.g, cc.b], i * 3);
-  }
-  sky.setAttribute('color', new THREE.BufferAttribute(col, 3));
-  scene.add(new THREE.Mesh(sky, new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.BackSide })));
-  const box = new THREE.BoxGeometry(1, 1, 1);
-  const add = (x, y, z, sx, sy, sz, hex, k) => {
-    const m = new THREE.Mesh(box, new THREE.MeshBasicMaterial({ color: new THREE.Color(hex).multiplyScalar(k) }));
-    m.position.set(x, y, z); m.scale.set(sx, sy, sz); scene.add(m);
-  };
-  const cols = [0xff2e9a, 0x2ff3ff, 0xffcf3a, 0xff4030, 0xffffff, 0x3dff8a, 0xffa040, 0xff2e9a, 0x2ff3ff];
-  for (const side of [-1, 1]) {
-    for (let i = 0; i < 14; i++) {
-      const z = -40 + i * 6 + R() * 3, vertical = R() < 0.5;
-      add(side * (9 + R() * 2), 5 + R() * 6, z, 0.4, vertical ? 4.5 : 2, vertical ? 1.3 : 3.6, pick(R, cols), 5 + R() * 5);
-    }
-    for (let i = 0; i < 9; i++) add(side * 11, 1.8, -40 + i * 9.5, 0.3, 2.6, 4.2, pick(R, [0xffb060, 0xff5a36, 0xd0ffe0, 0xffd890]), 2.6); // lit shopfronts
-    for (let i = 0; i < 5; i++) add(side * 5, 9.3, -36 + i * 18, 0.8, 0.15, 0.4, 0xff9a3c, 30); // sodium lamps
-  }
-  add(0, 9, -48, 18, 5, 1, 0xffb040, 3); // the gate, far ahead
-  const pm = new THREE.PMREMGenerator(renderer);
-  const rt = pm.fromScene(scene, 0.035);
-  pm.dispose();
-  scene.traverse((o) => { if (o.isMesh) { o.material.dispose(); } });
-  sky.dispose(); box.dispose();
-  return rt.texture;
 }

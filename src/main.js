@@ -9,10 +9,11 @@
 //   controller.js arcade kinematic controller           <- replace with Rapier in stage 1
 //   vehicles.js   taxis, bus, songthaew, motorbike (lofted bodies, instanced wheels)
 //   parts.js      wheels + rounded people shared by vehicles and the street
-//   vehtex.js     vehicle atlas + procedural PMREM night environment
+//   vehtex.js     vehicle atlas: albedo + detail (normal / roughness) map
+//   probe.js      environment probes of the real street (fixed + live on Ultra)
 //   road.js       wet road: planar reflection (High/Ultra) or plain (Low)
 //   input.js      touch / keyboard
-//   post.js       bloom, tone mapping, grain, quality switch
+//   post.js       MSAA scene target, bloom, tone mapping, grain, quality tiers
 import * as THREE from 'three';
 import { buildTextures, FONT_PROBE_CJK, FONT_PROBE_THAI } from './textures.js';
 import { buildMaterials } from './materials.js';
@@ -21,7 +22,8 @@ import { buildTukTuk } from './tuktuk.js';
 import { ArcadeController } from './controller.js';
 import { buildTraffic } from './vehicles.js';
 import { createInput } from './input.js';
-import { createPost, QUALITY, TIERS } from './post.js';
+import { createPost, QUALITY, TIERS, LOOK } from './post.js';
+import { createProbes } from './probe.js';
 
 const $ = (id) => document.getElementById(id);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -40,15 +42,18 @@ async function loadFonts() {
 
 async function boot() {
   const canvas = $('game');
-  const renderer = new THREE.WebGLRenderer({ canvas, antialias: false, powerPreference: 'high-performance', stencil: false });
+  // antialias: the screen buffer itself is multisampled (that is what Low draws into;
+  // Ultra / High multisample their own HDR target, see post.js)
+  const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance', stencil: false });
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
-  renderer.toneMappingExposure = 1.05;
+  renderer.toneMappingExposure = LOOK.exposure;
   renderer.info.autoReset = false; // we reset once per frame so the count includes post passes
 
   const scene = new THREE.Scene();
   scene.background = new THREE.Color(0x07051a);
-  scene.fog = new THREE.FogExp2(0x30103f, 0.0056); // purple-pink night haze
-  const camera = new THREE.PerspectiveCamera(60, 1, 0.3, 1800);
+  scene.fog = new THREE.FogExp2(0x220b30, 0.0056); // purple-pink night haze
+  // near 0.5 (not 0.3) buys ~70% more depth precision down the street: far signs and decals stay put
+  const camera = new THREE.PerspectiveCamera(60, 1, 0.5, 1500);
   camera.layers.enable(1); // layer 1 = small props + pedestrians (left out of the road reflection)
 
   await loadFonts();
@@ -56,8 +61,7 @@ async function boot() {
 
   const tex = buildTextures(renderer);
   const M = buildMaterials(tex);
-  scene.environment = tex.env; // reflections for chrome / car paint only
-  scene.environmentIntensity = 1.0;
+  scene.environmentIntensity = 1.0; // the environment itself is captured from the finished street (probe.js)
 
   // Only two real lights (vehicles are the only lit objects). Everything else
   // is emissive texture + bloom + additive sprites.
@@ -73,6 +77,15 @@ async function boot() {
   const ctrl = new ArcadeController();
   const input = createInput(window);
   const post = createPost(renderer, scene, camera, M.glow);
+  // Environment probes look at the street without the player and with the plain road
+  // (the planar-reflection road would re-render itself for every cube face).
+  const probes = createProbes(renderer, scene, M, {
+    before() {
+      const wet = city.road.wet.visible, basic = city.road.basic.visible;
+      player.visible = false; city.road.wet.visible = false; city.road.basic.visible = true;
+      return () => { player.visible = true; city.road.wet.visible = wet; city.road.basic.visible = basic; };
+    },
+  });
 
   // ---- quality tiers: Ultra (default) / High / Low ---------------------------
   // ?q=ultra|high|low in the URL forces a tier and switches the auto step-down off.
@@ -83,6 +96,8 @@ async function boot() {
     post.setQuality(q);
     const s = QUALITY[q], [bw, bh] = post.buffer;
     city.setQuality({ lit: s.lit, reflection: s.reflection, bufW: bw, bufH: bh });
+    M.setVehicleQuality(s.lit);
+    probes.setLive(s.probe, ctrl.x, ctrl.z);
     qBtn.textContent = 'Quality: ' + s.label;
     $('grainless').hidden = s.post;
     if (save) { try { localStorage.setItem('ut-quality-v2', q); } catch (e) { /* private mode */ } }
@@ -121,7 +136,7 @@ async function boot() {
   startEl.addEventListener('click', start);
   window.addEventListener('keydown', (e) => { if (e.code === 'Enter' || e.code === 'Space') start(); });
 
-  const debug = (window.__UT = { renderer, scene, camera, ctrl, post, traffic, player, city, M, fps: 0, calls: 0, tris: 0, cam: null });
+  const debug = (window.__UT = { renderer, scene, camera, ctrl, post, probes, traffic, player, city, M, fps: 0, calls: 0, tris: 0, cam: null });
 
   // ---- chase camera -----------------------------------------------------------
   const cam = { x: 0 };
@@ -161,6 +176,7 @@ async function boot() {
     city.update(camera.position.z);
 
     renderer.info.reset();
+    probes.update(dt, ctrl.x, ctrl.z, -ctrl.speed);
     post.render(dt);
 
     const kmh = Math.round(ctrl.speed * 3.6);

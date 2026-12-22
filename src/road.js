@@ -12,7 +12,7 @@ const RoadShader = {
   uniforms: {
     color: { value: null }, tDiffuse: { value: null }, textureMatrix: { value: null },
     tAlbedo: { value: null }, tDetail: { value: null },
-    uTint: { value: new THREE.Color(0xa8a2d0) }, uFogColor: { value: new THREE.Color() }, uFogDensity: { value: 0.005 },
+    uTint: { value: new THREE.Color(0x8c86b4) }, uFogColor: { value: new THREE.Color() }, uFogDensity: { value: 0.005 },
     uReflect: { value: 1.0 }, uTile: { value: 14.8 },
   },
   vertexShader: /* glsl */`
@@ -34,13 +34,16 @@ const RoadShader = {
       vec2 uv = vec2((vWorld.x + uTile * 0.5) / uTile, -vWorld.z / uTile);
       vec3 alb = texture2D(tAlbedo, uv).rgb * uTint;
       vec4 det = texture2D(tDetail, uv);
-      vec2 n = det.rg * 2.0 - 1.0;
+      // ripple normal from a blurred mip: per-texel grit made the reflection glitter and crawl as the road moved
+      vec2 n = (texture2D(tDetail, uv, 1.5).rg * 2.0 - 1.0) * 0.6;
+      vec2 q = vWorld.xz;  // + a smooth analytic swell, so the mirror image bends instead of breaking into facets
+      n += vec2(sin(q.x * 3.1 + sin(q.y * 1.7) * 1.3) + sin(q.x * 7.3 - q.y * 2.1), sin(q.y * 2.3 + sin(q.x * 2.9) * 1.1) + sin(q.y * 5.9 + q.x * 3.7)) * 0.06;
       float wet = smoothstep(0.2, 0.95, det.b);
       vec3 V = normalize(cameraPosition - vWorld);
       float fres = 0.05 + 0.95 * pow(1.0 - max(V.y, 0.0), 4.0);
       vec2 p = vProj.xy / vProj.w;
       float near = clamp(8.0 / vDepth, 0.15, 1.0);           // ripples shrink with distance
-      vec2 off = n * mix(0.035, 0.008, wet) * near;
+      vec2 off = n * mix(0.022, 0.006, wet) * near;
       float spread = mix(0.085, 0.004, wet) * near;         // rough asphalt smears the reflection downwards
       vec3 r = texture2D(tDiffuse, p + off).rgb * 0.3;
       r += texture2D(tDiffuse, p + off + vec2(0.0, spread * 0.45)).rgb * 0.22;
@@ -48,7 +51,7 @@ const RoadShader = {
       r += texture2D(tDiffuse, p + off * 1.7 + vec2(0.0, spread)).rgb * 0.13;
       r += texture2D(tDiffuse, p + off * 1.7 - vec2(0.0, spread)).rgb * 0.13;
       float k = mix(0.3, 1.0, wet) * (0.3 + 0.7 * fres) * uReflect;
-      vec3 col = alb * (1.0 - 0.45 * wet) + min(r, vec3(6.0)) * k;
+      vec3 col = alb * (1.0 - 0.45 * wet) + min(r, vec3(2.2)) * k;
       float f = 1.0 - exp(-uFogDensity * uFogDensity * vDepth * vDepth);
       col = mix(col, uFogColor, f);
       gl_FragColor = vec4(col, 1.0);

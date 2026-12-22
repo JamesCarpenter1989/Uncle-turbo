@@ -7,7 +7,10 @@
 //   city.js       street, shophouses, signs, poles, gate, street life
 //   tuktuk.js     tuk-tuk MODEL (player + rival)        <- keep for stage 1
 //   controller.js arcade kinematic controller           <- replace with Rapier in stage 1
-//   vehicles.js   taxis, bus, songthaew, motorbike
+//   vehicles.js   taxis, bus, songthaew, motorbike (lofted bodies, instanced wheels)
+//   parts.js      wheels + rounded people shared by vehicles and the street
+//   vehtex.js     vehicle atlas + procedural PMREM night environment
+//   road.js       wet road: planar reflection (High/Ultra) or plain (Low)
 //   input.js      touch / keyboard
 //   post.js       bloom, tone mapping, grain, quality switch
 import * as THREE from 'three';
@@ -18,7 +21,7 @@ import { buildTukTuk } from './tuktuk.js';
 import { ArcadeController } from './controller.js';
 import { buildTraffic } from './vehicles.js';
 import { createInput } from './input.js';
-import { createPost } from './post.js';
+import { createPost, QUALITY, TIERS } from './post.js';
 
 const $ = (id) => document.getElementById(id);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -46,6 +49,7 @@ async function boot() {
   scene.background = new THREE.Color(0x07051a);
   scene.fog = new THREE.FogExp2(0x30103f, 0.0056); // purple-pink night haze
   const camera = new THREE.PerspectiveCamera(60, 1, 0.3, 1800);
+  camera.layers.enable(1); // layer 1 = small props + pedestrians (left out of the road reflection)
 
   await loadFonts();
   await sleep(30); // let "loading…" paint before the canvas work blocks the thread
@@ -53,7 +57,7 @@ async function boot() {
   const tex = buildTextures(renderer);
   const M = buildMaterials(tex);
   scene.environment = tex.env; // reflections for chrome / car paint only
-  scene.environmentIntensity = 1.1;
+  scene.environmentIntensity = 1.0;
 
   // Only two real lights (vehicles are the only lit objects). Everything else
   // is emissive texture + bloom + additive sprites.
@@ -62,7 +66,7 @@ async function boot() {
   key.position.set(1.5, 5, 8);
   scene.add(key);
 
-  buildCity(scene, tex, M);
+  const city = buildCity(scene, tex, M);
   const traffic = buildTraffic(scene, tex, M);
   const player = buildTukTuk(M, tex); // "Neon Tiger"
   scene.add(player);
@@ -70,20 +74,30 @@ async function boot() {
   const input = createInput(window);
   const post = createPost(renderer, scene, camera, M.glow);
 
-  // ---- quality toggle -------------------------------------------------------
+  // ---- quality tiers: Ultra (default) / High / Low ---------------------------
+  // ?q=ultra|high|low in the URL forces a tier and switches the auto step-down off.
+  let slowSeconds = 0;
   const qBtn = $('quality');
+  const forced = new URLSearchParams(location.search).get('q');
   const setQuality = (q, save = true) => {
     post.setQuality(q);
-    qBtn.textContent = q === 'high' ? 'Quality: High' : 'Quality: Low';
-    $('grainless').hidden = q === 'high';
-    if (save) { try { localStorage.setItem('ut-quality', q); } catch (e) { /* private mode */ } }
+    const s = QUALITY[q], [bw, bh] = post.buffer;
+    city.setQuality({ lit: s.lit, reflection: s.reflection, bufW: bw, bufH: bh });
+    qBtn.textContent = 'Quality: ' + s.label;
+    $('grainless').hidden = s.post;
+    if (save) { try { localStorage.setItem('ut-quality-v2', q); } catch (e) { /* private mode */ } }
   };
   let saved = null;
-  try { saved = localStorage.getItem('ut-quality'); } catch (e) { /* ignore */ }
-  setQuality(saved === 'low' ? 'low' : 'high', false);
-  qBtn.addEventListener('click', () => setQuality(post.quality === 'high' ? 'low' : 'high'));
-  window.addEventListener('resize', () => post.resize());
-  window.addEventListener('orientationchange', () => setTimeout(() => post.resize(), 250));
+  try { saved = localStorage.getItem('ut-quality-v2'); } catch (e) { /* ignore */ }
+  let autoStep = !(forced && QUALITY[forced]);   // step down a tier if the phone cannot hold ~50 fps
+  setQuality(forced && QUALITY[forced] ? forced : QUALITY[saved] ? saved : 'ultra', false);
+  qBtn.addEventListener('click', () => { // Ultra -> High -> Low -> Ultra
+    setQuality(TIERS[(TIERS.indexOf(post.quality) + TIERS.length - 1) % TIERS.length]);
+    slowSeconds = 0;
+  });
+  const onResize = () => { post.resize(); const s = post.settings, [bw, bh] = post.buffer; city.setQuality({ lit: s.lit, reflection: s.reflection, bufW: bw, bufH: bh }); };
+  window.addEventListener('resize', onResize);
+  window.addEventListener('orientationchange', () => setTimeout(onResize, 250));
 
   // ---- start overlay ----------------------------------------------------------
   const startEl = $('start');
@@ -107,6 +121,8 @@ async function boot() {
   startEl.addEventListener('click', start);
   window.addEventListener('keydown', (e) => { if (e.code === 'Enter' || e.code === 'Space') start(); });
 
+  const debug = (window.__UT = { renderer, scene, camera, ctrl, post, traffic, player, city, M, fps: 0, calls: 0, tris: 0, cam: null });
+
   // ---- chase camera -----------------------------------------------------------
   const cam = { x: 0 };
   const updateCamera = (dt) => {
@@ -116,13 +132,14 @@ async function boot() {
     camera.position.set(cam.x, 2.2, ctrl.z + 6.3 + 0.7 * k);
     camera.lookAt(cam.x + (ctrl.x - cam.x) * 0.5 + ctrl.steer * 0.8, 1.5, ctrl.z - 14);
     camera.rotation.z -= ctrl.steer * 0.014; // a touch of roll into the turn
+    const o = debug.cam; // debug: __UT.cam = { pos:[x,y,z], look:[x,y,z] } relative to the tuk-tuk
+    if (o) { camera.position.set(ctrl.x + o.pos[0], o.pos[1], ctrl.z + o.pos[2]); camera.lookAt(ctrl.x + o.look[0], o.look[1], ctrl.z + o.look[2]); }
   };
 
   // ---- loop -------------------------------------------------------------------
   const fpsEl = $('fps'), speedEl = $('kmh'), flash = $('flash'), hint = $('hint');
   const portrait = window.matchMedia('(orientation: portrait) and (pointer: coarse)');
-  let last = performance.now(), frames = 0, acc = 0, slowSeconds = 0, autoDropped = false, shownKmh = -1;
-  const debug = (window.__UT = { renderer, scene, camera, ctrl, post, fps: 0, calls: 0, tris: 0 });
+  let last = performance.now(), frames = 0, acc = 0, shownKmh = -1;
 
   function frame(now) {
     requestAnimationFrame(frame);
@@ -139,7 +156,9 @@ async function boot() {
     }
     ctrl.apply(player);
     traffic.update(dt);
+    M.uTime.value += dt;
     updateCamera(dt);
+    city.update(camera.position.z);
 
     renderer.info.reset();
     post.render(dt);
@@ -152,15 +171,16 @@ async function boot() {
       const fps = Math.round(frames / acc);
       debug.fps = fps; debug.calls = renderer.info.render.calls; debug.tris = renderer.info.render.triangles;
       fpsEl.textContent = fps + ' fps';
-      // if High can't hold ~30 fps for 3 s, fall back to Low once
-      if (started && post.quality === 'high' && !autoDropped) {
-        slowSeconds = fps < 27 ? slowSeconds + acc : 0;
-        if (slowSeconds >= 3) { autoDropped = true; setQuality('low', false); }
+      // auto step-down: under ~50 fps for 3 s -> drop one tier (Ultra -> High -> Low). Not saved,
+      // so the next visit tries the top tier again.
+      if (started && autoStep && post.quality !== 'low') {
+        slowSeconds = fps < 50 ? slowSeconds + acc : 0;
+        if (slowSeconds >= 3) { slowSeconds = 0; setQuality(TIERS[TIERS.indexOf(post.quality) - 1], false); }
       }
       frames = 0; acc = 0;
     }
   }
-  post.resize();
+  onResize();
   updateCamera(1);
   requestAnimationFrame(frame);
 }

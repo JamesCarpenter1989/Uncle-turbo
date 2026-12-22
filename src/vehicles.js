@@ -1,175 +1,349 @@
-// vehicles.js — low-poly Bangkok traffic. Each vehicle is its own Group
-// (3–5 draw calls) so later stages can drive them around; in stage 0 some are
-// parked at the kerb and some trundle forward and wrap round.
+// vehicles.js — Bangkok traffic with rounded, lofted bodies.
+// Each model is ONE merged geometry on the shared per-vertex PBR material
+// (paint, glass, chrome, lamps, decals all in one draw call) plus one additive
+// glow mesh. Repeated vehicles share their geometry. Every traffic wheel in the
+// scene is an instance of a single InstancedMesh (1 draw call) and spins.
 // All models face -Z (same way as the player: Yaowarat is one-way).
 import * as THREE from 'three';
-import { Batch, G, seg, rng } from './kit.js';
-import { addPerson, STREET } from './city.js';
-import { buildTukTuk } from './tuktuk.js';
+import { Batch, G, MAT, rbox, tube, lathe, loft, rng } from './kit.js';
+import { STREET } from './city.js';
+import { buildTukTuk, spinWheels } from './tuktuk.js';
+import { wheelGeo, addPerson } from './parts.js';
 
-const HP = Math.PI / 2, WHEEL = [0, 0, HP], FLAT = [-HP, 0, 0];
-const GLASS = 0x0c1018, TYRE = 0x0c0c0e, CH = 0xe0e0e8, TAIL = 0xff0018;
+const HP = Math.PI / 2, FLAT = [-HP, 0, 0];
+const GLASS = 0x0b1020, CH = 0xeeeef4, TAIL = 0xff0018, BLACK = 0x0c0c10;
 
-function kit() {
-  return { paint: new Batch(), matte: new Batch(), chrome: new Batch(), emis: new Batch(), decal: new Batch(), glow: new Batch() };
+function kit(V) {
+  return { b: new Batch({ pbr: true, uv: V.white, m: MAT.paint }), glow: new Batch(), wheels: [], V };
 }
-function finish(k, M, name) {
-  const g = new THREE.Group(); g.name = name;
-  for (const [key, mat] of [['paint', M.paint], ['matte', M.matte], ['chrome', M.chrome], ['emis', M.emis], ['decal', M.sign], ['glow', M.glow]]) {
-    const m = k[key].build(mat, key);
-    if (m) { if (key === 'glow') m.renderOrder = 3; g.add(m); }
-  }
-  return g;
+/** Tail-light halos + the red smear they leave on the wet road behind + headlight pool. */
+function lights(k, tex, x, y, zTail, zHead, size, roadW) {
+  const GL = tex.glow;
+  for (const s of [-1, 1]) k.glow.add(G.plane, { p: [s * x, y, zTail + 0.05], s: [size, size, 1], color: TAIL, bright: 0.4, uv: GL.dot });
+  k.glow.add(G.plane, { p: [0, 0.035, zTail + 3.6], r: FLAT, s: [roadW, 7.5, 1], color: TAIL, bright: 0.45, uv: GL.streak });
+  k.glow.add(G.plane, { p: [0, 0.035, zHead - 5], r: FLAT, s: [roadW * 1.5, 9, 1], color: 0xfff0c8, bright: 0.16, uv: GL.beam });
+  for (const s of [-1, 1]) k.glow.add(G.plane, { p: [s * x, y - 0.06, zHead - 0.06], r: [0, Math.PI, 0], s: [size, size, 1], color: 0xfff0c8, bright: 0.5, uv: GL.dot });
 }
-function wheels(k, x, zs, r, w) {
+function arches(k, x, zs, r) {
   for (const z of zs) for (const s of [-1, 1]) {
-    k.matte.add(G.cyl, { p: [s * x, r, z], r: WHEEL, s: [r, w, r], color: TYRE });
-    k.chrome.add(G.cyl, { p: [s * (x + w / 2), r, z], r: WHEEL, s: [r * 0.5, 0.02, r * 0.5], color: CH });
+    k.b.add(G.disc, { p: [s * x, r * 0.98, z], r: [0, s * HP, 0], s: r * 1.16, color: 0x050507, m: MAT.matte });
+    k.wheels.push({ x: s * (x - 0.075), z, r, w: 1 });
   }
 }
-/** Tail-light halos + the red smear they leave on the wet road behind. */
-function tailGlow(k, tex, x, y, z, size, roadW) {
-  for (const s of [-1, 1]) k.glow.add(G.plane, { p: [s * x, y, z + 0.04], s: [size, size, 1], color: TAIL, bright: 0.3, uv: tex.glow.dot });
-  k.glow.add(G.plane, { p: [0, 0.035, z + 3.6], r: FLAT, s: [roadW, 7.5, 1], color: TAIL, bright: 0.45, uv: tex.glow.streak });
-}
+const model = (k, name) => ({ name, geometry: k.b.geometry(), glow: k.glow.geometry(), wheels: k.wheels });
 
-function sedanTaxi(M, tex, { body, top, name }) {
-  const k = kit(), D = tex.sign.decals;
-  k.paint.add(G.box, { p: [0, 0.64, 0], s: [1.78, 0.6, 4.5], color: body });
-  k.matte.add(G.box, { p: [0, 0.34, 0], s: [1.72, 0.16, 4.4], color: 0x101014 });
-  k.paint.add(G.box, { p: [0, 1.2, 0.2], s: [1.66, 0.56, 2.7], taper: [0.86, 0.68], color: top });
-  // glass
-  k.paint.add(G.box, { p: [0, 1.2, 1.36], r: [-0.65, 0, 0], s: [1.32, 0.56, 0.04], color: GLASS });
-  k.paint.add(G.box, { p: [0, 1.2, -0.96], r: [0.65, 0, 0], s: [1.32, 0.56, 0.04], color: GLASS });
-  for (const s of [-1, 1]) k.paint.add(G.box, { p: [s * 0.782, 1.2, 0.2], r: [0, 0, s * 0.2], s: [0.04, 0.4, 1.75], color: GLASS });
-  // rear end
-  k.matte.add(G.box, { p: [0, 0.42, 2.2], s: [1.8, 0.2, 0.16], color: 0x15151a });
+// ---------------------------------------------------------------------------
+// Toyota-style saloon taxi
+// ---------------------------------------------------------------------------
+function sedanTaxi(tex, { body, top, name }) {
+  const V = tex.veh.rects, k = kit(V), b = k.b;
+  const two = top !== body;
+  // lower body shell
+  b.add(loft([
+    { z: -2.27, w: 0.6, y0: 0.44, y1: 0.7, n: 3 }, { z: -2.21, w: 0.77, y0: 0.33, y1: 0.8, n: 3.4 },
+    { z: -2.05, w: 0.85, y0: 0.27, y1: 0.89, n: 4 }, { z: -1.5, w: 0.885, y0: 0.25, y1: 0.955, n: 4.6, tw: 0.94 },
+    { z: -0.92, w: 0.89, y0: 0.25, y1: 1.0, n: 4.6, tw: 0.93 }, { z: 0.1, w: 0.89, y0: 0.25, y1: 1.0, n: 4.6, tw: 0.93 },
+    { z: 1.35, w: 0.89, y0: 0.25, y1: 1.0, n: 4.6, tw: 0.93 }, { z: 1.92, w: 0.87, y0: 0.27, y1: 0.985, n: 4.4, tw: 0.93 },
+    { z: 2.16, w: 0.82, y0: 0.31, y1: 0.95, n: 3.8 }, { z: 2.27, w: 0.7, y0: 0.42, y1: 0.86, n: 3.2 },
+  ], 28), { color: body, colorAt: (x, y) => (y < 0.4 ? 0x16161a : two && y > 0.74 ? top : null) });
+  // glasshouse (dark reflective glass) + painted roof + pillars
+  b.add(loft([
+    { z: -1.02, w: 0.79, y0: 0.95, y1: 1.0 }, { z: -0.72, w: 0.775, y0: 0.95, y1: 1.24, tw: 0.9 }, { z: -0.4, w: 0.76, y0: 0.95, y1: 1.42, tw: 0.84 },
+    { z: 0.2, w: 0.76, y0: 0.95, y1: 1.465, tw: 0.83 }, { z: 0.95, w: 0.76, y0: 0.95, y1: 1.43, tw: 0.84 },
+    { z: 1.3, w: 0.77, y0: 0.95, y1: 1.24, tw: 0.9 }, { z: 1.62, w: 0.79, y0: 0.95, y1: 1.0 },
+  ].map((s) => ({ n: 4, ...s })), 24), { color: GLASS, m: MAT.glass });
+  b.add(loft([
+    { z: -0.5, w: 0.6, y0: 1.39, y1: 1.42 }, { z: -0.38, w: 0.655, y0: 1.385, y1: 1.45 }, { z: 0.2, w: 0.665, y0: 1.4, y1: 1.485 },
+    { z: 0.92, w: 0.655, y0: 1.385, y1: 1.455 }, { z: 1.04, w: 0.6, y0: 1.38, y1: 1.41 },
+  ].map((s) => ({ n: 5, ...s })), 20), { color: top });
   for (const s of [-1, 1]) {
-    k.emis.add(G.box, { p: [s * 0.62, 0.8, 2.26], s: [0.44, 0.14, 0.04], color: TAIL, bright: 1.8 });
-    k.emis.add(G.box, { p: [s * 0.62, 0.74, -2.26], s: [0.36, 0.12, 0.04], color: 0xfff2c8, bright: 3 });
+    b.limb([s * 0.775, 0.99, -1.0], [s * 0.645, 1.41, -0.42], 0.04, 0.035, { color: top });        // A pillar
+    b.limb([s * 0.645, 1.41, 0.94], [s * 0.775, 0.99, 1.58], 0.045, 0.04, { color: top });        // C pillar
+    b.limb([s * 0.78, 0.99, 0.28], [s * 0.66, 1.43, 0.26], 0.036, 0.03, { color: BLACK, m: MAT.plastic }); // B pillar
+    b.limb([s * 0.648, 1.43, -0.4], [s * 0.648, 1.43, 0.93], 0.03, 0.03, { color: top });           // cant rail
+    b.add(tube([[s * 0.8, 1.0, -0.98], [s * 0.815, 1.0, 0.2], [s * 0.8, 1.0, 1.58]], 0.014, 5), { color: CH, m: MAT.chrome }); // belt line
+    // door seams, handles, mirror
+    for (const z of [-0.86, 0.27, 1.28]) b.add(rbox(0.012, 0.56, 0.014, 0.004, 1), { p: [s * 0.884, 0.68, z], color: 0x08080a, m: MAT.matte });
+    for (const z of [-0.02, 1.02]) b.add(rbox(0.02, 0.03, 0.13, 0.01, 1), { p: [s * 0.892, 0.88, z], color: CH, m: MAT.chrome });
+    b.add(G.sph, { p: [s * 0.95, 1.04, -0.78], s: [0.09, 0.065, 0.05], color: two ? top : body });
+    b.add(G.sph, { p: [s * 0.95, 1.04, -0.755], s: [0.075, 0.05, 0.03], color: 0xc8d8f0, m: [0.03, 1, 0] });
+    // door lettering
+    b.add(G.plane, { p: [s * 0.893, 0.62, -0.3], r: [0, s * HP, 0], s: [0.7, 0.3, 1], uv: V.door, color: body, m: MAT.paint });
+    // headlights (swept-back) + fog lamps, tail lamps with amber + reverse segments
+    b.add(rbox(0.4, 0.13, 0.16, 0.05, 2), { p: [s * 0.56, 0.76, -2.17], r: [0, s * 0.42, 0], color: 0xfff4d8, bright: 3.2, m: MAT.emis, uv: V.lensHead });
+    b.add(G.sph, { p: [s * 0.64, 0.45, -2.2], s: [0.07, 0.045, 0.04], color: 0xfff0c0, bright: 2.2, m: MAT.emis });
+    b.add(rbox(0.42, 0.17, 0.14, 0.05, 2), { p: [s * 0.58, 0.84, 2.17], r: [0, -s * 0.38, 0], color: TAIL, bright: 2.1, m: MAT.emis, uv: V.lensTail });
+    b.add(rbox(0.14, 0.1, 0.1, 0.03, 1), { p: [s * 0.34, 0.84, 2.235], color: 0xffa020, bright: 1.4, m: MAT.emis });
+    b.add(rbox(0.12, 0.04, 0.03, 0.01, 1), { p: [s * 0.6, 0.48, 2.25], color: 0xff1818, bright: 1.3, m: MAT.emis });
   }
-  k.decal.add(G.plane, { p: [0, 0.62, 2.262], s: [0.5, 0.25, 1], uv: D.plateTaxi, bright: 0.8 });
+  // grille, bumper lip, boot lid seam + chrome strip, plates, exhaust
+  b.add(G.plane, { p: [0, 0.6, -2.272], r: [0, Math.PI, 0], s: [0.66, 0.2, 1], uv: V.grille, color: 0xffffff, m: MAT.plastic });
+  b.add(tube([[-0.33, 0.71, -2.27], [0, 0.715, -2.285], [0.33, 0.71, -2.27]], 0.012, 5), { color: CH, m: MAT.chrome });
+  b.add(tube([[-0.3, 0.955, 2.2], [0, 0.96, 2.235], [0.3, 0.955, 2.2]], 0.012, 5), { color: CH, m: MAT.chrome });
+  b.add(G.plane, { p: [0, 0.63, 2.275], s: [0.48, 0.24, 1], uv: V.plateTaxi, color: 0xffffff, m: [0.5, 0, 0.3] });
+  b.add(G.plane, { p: [0, 0.44, -2.29], r: [0, Math.PI, 0], s: [0.48, 0.24, 1], uv: V.plateTaxi, color: 0xffffff, m: [0.5, 0, 0.3] });
+  b.limb([0.5, 0.27, 2.0], [0.5, 0.27, 2.3], 0.03, 0.03, { color: CH, m: MAT.chrome });
+  b.add(tube([[0, 1.0, 1.75], [0.02, 1.3, 1.8], [0.02, 1.7, 2.0]], 0.006, 4), { color: BLACK, m: MAT.plastic }); // aerial
   // lit TAXI-METER roof box
-  k.emis.add(G.box, { p: [0, 1.6, 0.2], s: [0.66, 0.22, 0.2], color: 0xffe14a, bright: 1.3 });
-  k.decal.add(G.plane, { p: [0, 1.6, 0.305], s: [0.64, 0.2, 1], uv: D.taxi, bright: 1.7 });
+  b.add(rbox(0.7, 0.2, 0.2, 0.05, 2), { p: [0, 1.6, 0.2], color: 0xffe14a, bright: 1.25, m: MAT.emis });
+  b.add(G.plane, { p: [0, 1.6, 0.302], s: [0.62, 0.18, 1], uv: V.taxi, color: 0xffffff, bright: 1.6, m: MAT.emis });
+  b.add(G.plane, { p: [0, 1.6, 0.098], r: [0, Math.PI, 0], s: [0.62, 0.18, 1], uv: V.taxi, color: 0xffffff, bright: 1.6, m: MAT.emis });
   k.glow.add(G.plane, { p: [0, 1.6, 0.34], s: [1.6, 0.9, 1], color: 0xffd040, bright: 0.35, uv: tex.glow.dot });
-  wheels(k, 0.8, [-1.4, 1.4], 0.31, 0.2);
-  tailGlow(k, tex, 0.62, 0.8, 2.26, 1.0, 2.4);
-  return finish(k, M, name);
+  arches(k, 0.895, [-1.42, 1.38], 0.315);
+  lights(k, tex, 0.58, 0.84, 2.27, -2.27, 1.0, 2.4);
+  return model(k, name);
 }
 
-function cityBus(M, tex) {
-  const k = kit(), D = tex.sign.decals;
+// ---------------------------------------------------------------------------
+// Red-and-cream city bus
+// ---------------------------------------------------------------------------
+function cityBus(tex) {
+  const V = tex.veh.rects, k = kit(V), b = k.b;
   const RED = 0xc81e26, CREAM = 0xe9dfc4, L = 10.5, hz = L / 2;
-  k.paint.add(G.box, { p: [0, 1.0, 0], s: [2.5, 1.2, L], color: RED });
-  k.paint.add(G.box, { p: [0, 1.64, 0], s: [2.52, 0.1, L + 0.02], color: CREAM });
-  k.matte.add(G.box, { p: [0, 2.12, 0], s: [2.46, 0.9, L - 0.04], color: GLASS });
-  k.paint.add(G.box, { p: [0, 2.78, 0], s: [2.5, 0.44, L], color: CREAM });
-  k.paint.add(G.box, { p: [0, 3.03, 0], s: [2.36, 0.08, L - 0.3], color: 0xbdb49c });
-  // fluorescent-lit windows down both sides, cream pillars between
-  for (let z = -hz + 1.0; z < hz - 0.6; z += 1.32) {
+  const sec = (z, w, y0, y1, n) => ({ z, w, y0, y1, n });
+  b.add(loft([
+    sec(-hz, 1.05, 0.6, 2.86, 4), sec(-hz + 0.08, 1.2, 0.46, 3.0, 5.5), sec(-hz + 0.3, 1.25, 0.4, 3.08, 7), sec(-2, 1.25, 0.38, 3.1, 8),
+    sec(2, 1.25, 0.38, 3.1, 8), sec(hz - 0.3, 1.25, 0.4, 3.08, 7), sec(hz - 0.08, 1.2, 0.46, 3.0, 5.5), sec(hz, 1.05, 0.6, 2.86, 4),
+  ], 32), { color: RED, colorAt: (x, y) => (y < 0.52 ? 0x16161a : y > 1.56 ? CREAM : y > 1.46 ? 0xf2c81a : null), m: [0.34, 0.25, 0] });
+  // side windows: lit interior with passengers, in dark rubber frames
+  for (let z = -hz + 1.15, i = 0; z < hz - 0.7; z += 1.3, i++) {
     for (const s of [-1, 1]) {
-      k.emis.add(G.box, { p: [s * 1.236, 2.14, z], s: [0.02, 0.72, 1.1], color: 0xbfe8dc, bright: 0.85 });
-      k.paint.add(G.box, { p: [s * 1.24, 2.12, z + 0.66], s: [0.03, 0.9, 0.16], color: CREAM });
+      if (s < 0 && (i === 0 || i === 4)) { // folding doors on the kerb side
+        b.add(rbox(0.03, 2.0, 1.1, 0.012, 1), { p: [s * 1.25, 1.55, z], color: 0x1a1c22, m: MAT.plastic });
+        for (const dz of [-0.27, 0.27]) b.add(G.plane, { p: [s * 1.268, 1.9, z + dz], r: [0, s * HP, 0], s: [0.46, 1.1, 1], uv: V.busWin, color: 0xbfe8dc, bright: 0.75, m: MAT.emis });
+        continue;
+      }
+      b.add(rbox(0.03, 0.9, 1.2, 0.012, 1), { p: [s * 1.245, 2.12, z], color: 0x101216, m: MAT.plastic });
+      b.add(G.plane, { p: [s * 1.262, 2.12, z], r: [0, s * HP, 0], s: [1.1, 0.78, 1], uv: V.busWin, color: 0xdff4ec, bright: 0.95, m: MAT.emis });
     }
   }
-  k.emis.add(G.box, { p: [0, 2.16, hz - 0.01], s: [1.9, 0.7, 0.02], color: 0xbfe8dc, bright: 0.8 });
-  k.decal.add(G.plane, { p: [0, 2.78, hz + 0.012], s: [1.8, 0.34, 1], uv: D.bus, bright: 1.8 });
-  k.matte.add(G.box, { p: [0, 0.95, hz + 0.005], s: [1.5, 0.6, 0.02], color: 0x1a1a1e }); // engine grille
-  k.matte.add(G.box, { p: [0, 0.48, hz], s: [2.5, 0.22, 0.2], color: 0x18181c });
-  k.decal.add(G.plane, { p: [0, 0.68, hz + 0.02], s: [0.5, 0.25, 1], uv: D.plateWhite, bright: 0.8 });
   for (const s of [-1, 1]) {
-    k.emis.add(G.box, { p: [s * 1.02, 1.15, hz + 0.01], s: [0.22, 0.4, 0.03], color: TAIL, bright: 1.8 });
-    k.emis.add(G.box, { p: [s * 1.02, 1.5, hz + 0.01], s: [0.22, 0.16, 0.03], color: 0xffa020, bright: 2.4 });
-    k.emis.add(G.box, { p: [s * 1.0, 2.92, hz + 0.01], s: [0.14, 0.08, 0.03], color: TAIL, bright: 2.5 });
+    b.add(tube([[s * 1.262, 1.5, -hz + 0.4], [s * 1.262, 1.5, 0], [s * 1.262, 1.5, hz - 0.4]], 0.014, 5), { color: CH, m: MAT.chrome });
+    b.add(rbox(0.02, 0.5, 2.6, 0.008, 1), { p: [s * 1.255, 1.02, 0.6], color: 0xf4f0e4, m: MAT.plastic }); // advert panel
+    b.add(G.plane, { p: [s * 1.268, 1.02, 0.6], r: [0, s * HP, 0], s: [2.4, 0.42, 1], uv: V.route, color: 0xffffff, m: [0.5, 0, 0.25] });
   }
-  wheels(k, 1.1, [-3.3, 3.0], 0.47, 0.3);
-  tailGlow(k, tex, 1.02, 1.15, hz, 1.5, 3.4);
-  return finish(k, M, 'bus');
+  // rear: window, LED route board, engine grille, lamp clusters, bumper
+  b.add(rbox(2.0, 0.84, 0.03, 0.012, 1), { p: [0, 2.14, hz - 0.005], color: 0x101216, m: MAT.plastic });
+  b.add(G.plane, { p: [0, 2.14, hz + 0.014], s: [1.9, 0.74, 1], uv: V.busRear, color: 0xdff4ec, bright: 0.9, m: MAT.emis });
+  b.add(rbox(1.9, 0.38, 0.05, 0.02, 1), { p: [0, 2.78, hz - 0.02], color: 0x08080a, m: MAT.plastic });
+  b.add(G.plane, { p: [0, 2.78, hz + 0.008], s: [1.8, 0.32, 1], uv: V.bus, color: 0xffffff, bright: 2, m: MAT.emis });
+  b.add(G.plane, { p: [0, 1.0, hz + 0.004], s: [1.5, 0.6, 1], uv: V.grille, color: 0xffffff, m: MAT.plastic });
+  b.add(rbox(2.5, 0.24, 0.22, 0.06, 2), { p: [0, 0.5, hz - 0.02], color: 0x18181c, m: MAT.plastic });
+  b.add(G.plane, { p: [0, 0.72, hz + 0.01], s: [0.5, 0.25, 1], uv: V.plateWhite, color: 0xffffff, m: [0.5, 0, 0.3] });
+  // front: windscreen, route board, headlights
+  b.add(rbox(2.2, 1.2, 0.03, 0.02, 1), { p: [0, 2.0, -hz + 0.005], color: GLASS, m: MAT.glass });
+  b.add(G.plane, { p: [0, 2.82, -hz - 0.006], r: [0, Math.PI, 0], s: [1.8, 0.3, 1], uv: V.bus, color: 0xffffff, bright: 2, m: MAT.emis });
+  b.add(rbox(2.5, 0.24, 0.22, 0.06, 2), { p: [0, 0.5, -hz + 0.02], color: 0x18181c, m: MAT.plastic });
+  for (const s of [-1, 1]) {
+    for (const [y, col, br, uv] of [[1.02, TAIL, 2.1, V.lensTail], [1.3, 0xffa020, 2.2, V.lensAmber], [1.58, 0xfff0e0, 0.9, V.lensHead]]) {
+      b.add(lathe([[0.001, 0], [0.12, 0], [0.13, 0.02], [0.1, 0.035]], 14).rotateX(HP), { p: [s * 1.0, y, hz - 0.012], color: CH, m: MAT.chrome });
+      b.add(G.disc, { p: [s * 1.0, y, hz + 0.016], s: 0.1, uv, color: col, bright: br, m: MAT.emis });
+    }
+    b.add(G.sph, { p: [s * 1.02, 2.96, hz - 0.03], s: [0.07, 0.04, 0.03], color: TAIL, bright: 2.6, m: MAT.emis });
+    b.add(rbox(0.36, 0.2, 0.06, 0.04, 2), { p: [s * 0.86, 0.9, -hz - 0.0], color: 0xfff4d8, bright: 3, m: MAT.emis, uv: V.lensHead });
+    // mirrors on arms
+    b.add(tube([[s * 1.22, 2.3, -hz + 0.2], [s * 1.5, 2.36, -hz + 0.05], [s * 1.52, 2.1, -hz + 0.02]], 0.02, 5), { color: BLACK, m: MAT.plastic });
+    b.add(rbox(0.2, 0.36, 0.05, 0.02, 1), { p: [s * 1.52, 1.95, -hz + 0.02], color: BLACK, m: MAT.plastic });
+  }
+  // roof: air-con pod + hatches
+  b.add(rbox(1.6, 0.26, 2.6, 0.1, 2), { p: [0, 3.2, -0.6], color: 0xd8d0b8, m: MAT.plastic });
+  for (const z of [-3.6, 2.8]) b.add(rbox(0.8, 0.07, 0.8, 0.03, 1), { p: [0, 3.12, z], color: 0xbdb49c, m: MAT.plastic });
+  b.limb([-0.7, 0.42, hz - 0.5], [-0.7, 0.42, hz + 0.06], 0.05, 0.05, { color: 0x3a3c44, m: MAT.steel }); // exhaust
+  arches(k, 1.255, [-3.3, 3.0], 0.47);
+  for (const w of k.wheels) { w.x -= Math.sign(w.x) * 0.06; w.w = 1.5; }
+  lights(k, tex, 1.0, 1.02, hz, -hz, 1.5, 3.4);
+  return model(k, 'bus');
 }
 
-function songthaew(M, tex) {
-  const k = kit(), D = tex.sign.decals, R = rng(42);
-  const BLUE = 0x1f5fd0;
-  k.paint.add(G.box, { p: [0, 0.74, 0], s: [1.72, 0.56, 4.8], color: BLUE });
-  k.matte.add(G.box, { p: [0, 0.42, 0], s: [1.66, 0.14, 4.6], color: 0x101014 });
-  k.paint.add(G.box, { p: [0, 1.34, -1.25], s: [1.66, 0.66, 1.5], taper: [0.9, 0.8], color: BLUE });
-  k.paint.add(G.box, { p: [0, 1.36, -0.5], s: [1.3, 0.4, 0.04], color: GLASS });
+// ---------------------------------------------------------------------------
+// Blue songthaew: pick-up with a covered rear, two benches and passengers
+// ---------------------------------------------------------------------------
+function songthaew(tex) {
+  const V = tex.veh.rects, k = kit(V), b = k.b, R = rng(42);
+  const BLUE = 0x1f5fd0, YEL = 0xf2c81a;
+  b.add(loft([
+    { z: -2.45, w: 0.6, y0: 0.52, y1: 0.8, n: 3 }, { z: -2.38, w: 0.78, y0: 0.42, y1: 0.94, n: 3.6 }, { z: -2.15, w: 0.845, y0: 0.37, y1: 1.02, n: 4.2 },
+    { z: -1.5, w: 0.865, y0: 0.35, y1: 1.09, n: 4.6, tw: 0.95 }, { z: -0.42, w: 0.865, y0: 0.35, y1: 1.09, n: 4.6, tw: 0.95 },
+    { z: -0.38, w: 0.865, y0: 0.35, y1: 1.02, n: 5.5 }, { z: 2.36, w: 0.865, y0: 0.35, y1: 1.02, n: 5.5 }, { z: 2.44, w: 0.82, y0: 0.4, y1: 0.98, n: 5 },
+  ], 28), { color: BLUE, colorAt: (x, y) => (y < 0.46 ? 0x16161a : y > 0.76 && y < 0.86 ? YEL : null) });
+  // cab glasshouse + roof + pillars
+  b.add(loft([
+    { z: -1.52, w: 0.8, y0: 1.04, y1: 1.09 }, { z: -1.2, w: 0.78, y0: 1.04, y1: 1.4, tw: 0.9 }, { z: -0.98, w: 0.765, y0: 1.04, y1: 1.62, tw: 0.86 },
+    { z: -0.5, w: 0.77, y0: 1.04, y1: 1.67, tw: 0.87 }, { z: -0.4, w: 0.77, y0: 1.04, y1: 1.62, tw: 0.87 },
+  ].map((s) => ({ n: 4, ...s })), 24), { color: GLASS, m: MAT.glass });
+  b.add(loft([{ z: -1.08, w: 0.62, y0: 1.58, y1: 1.61 }, { z: -0.96, w: 0.675, y0: 1.585, y1: 1.66 }, { z: -0.5, w: 0.685, y0: 1.6, y1: 1.7 }, { z: -0.36, w: 0.66, y0: 1.58, y1: 1.66 }].map((s) => ({ n: 5, ...s })), 20), { color: BLUE });
   for (const s of [-1, 1]) {
-    k.paint.add(G.box, { p: [s * 0.865, 0.8, 0], s: [0.012, 0.12, 4.7], color: 0xf2c81a }); // yellow stripe
-    k.matte.add(G.box, { p: [s * 0.6, 1.1, 1.05], s: [0.38, 0.14, 2.5], color: 0xb01a22 }); // benches
-    for (const z of [-0.35, 2.36]) k.chrome.add(G.rod, { ...seg([s * 0.84, 1.0, z], [s * 0.84, 2.16, z], 0.05), color: CH });
-    for (const y of [1.5, 1.82]) k.chrome.add(G.rod, { ...seg([s * 0.84, y, -0.35], [s * 0.84, y, 2.36], 0.04), color: CH });
-    k.chrome.add(G.rod, { ...seg([s * 0.7, 2.3, -0.3], [s * 0.7, 2.3, 2.3], 0.04), color: CH }); // roof rack
-    k.emis.add(G.box, { p: [s * 0.74, 0.82, 2.41], s: [0.16, 0.3, 0.03], color: TAIL, bright: 1.8 });
-    k.emis.add(G.box, { p: [s * 0.8, 2.12, 2.42], s: [0.12, 0.06, 0.03], color: 0xffa020, bright: 2.5 });
+    b.limb([s * 0.78, 1.08, -1.5], [s * 0.665, 1.61, -1.0], 0.04, 0.035, { color: BLUE });
+    b.limb([s * 0.78, 1.06, -0.42], [s * 0.675, 1.63, -0.42], 0.05, 0.045, { color: BLUE });
+    b.add(G.sph, { p: [s * 0.93, 1.14, -1.3], s: [0.09, 0.07, 0.05], color: BLACK, m: MAT.plastic });
+    for (const z of [-1.36, -0.44]) b.add(rbox(0.012, 0.6, 0.014, 0.004, 1), { p: [s * 0.862, 0.74, z], color: 0x08080a, m: MAT.matte });
+    b.add(rbox(0.02, 0.03, 0.13, 0.01, 1), { p: [s * 0.87, 0.95, -0.62], color: CH, m: MAT.chrome });
+    b.add(rbox(0.38, 0.14, 0.14, 0.05, 2), { p: [s * 0.58, 0.86, -2.36], r: [0, s * 0.36, 0], color: 0xfff4d8, bright: 3, m: MAT.emis, uv: V.lensHead });
   }
-  k.paint.add(G.box, { p: [0, 2.18, 0.98], s: [1.82, 0.08, 2.95], color: BLUE });
-  k.paint.add(G.box, { p: [0, 2.23, 0.98], s: [1.6, 0.04, 2.7], color: 0xf0f0f0 });
-  k.chrome.add(G.box, { p: [0, 0.44, 2.55], s: [1.3, 0.05, 0.36], color: CH }); // rear step
-  k.decal.add(G.plane, { p: [0, 0.74, 2.405], s: [0.5, 0.25, 1], uv: D.plateTaxi, bright: 0.8 });
-  // two passengers in the back
-  addPerson(k.matte, -0.55, 1.4, -HP, R, { sit: true, y: 0.72, dim: 1.25 });
-  addPerson(k.matte, 0.55, 0.7, HP, R, { sit: true, y: 0.72, dim: 1.25 });
-  wheels(k, 0.78, [-1.5, 1.45], 0.33, 0.22);
-  tailGlow(k, tex, 0.74, 0.82, 2.41, 0.9, 2.2);
-  return finish(k, M, 'songthaew');
+  b.add(rbox(1.3, 0.5, 0.05, 0.02, 1), { p: [0, 1.32, -0.385], color: BLUE });                         // back of cab
+  b.add(rbox(0.9, 0.3, 0.02, 0.01, 1), { p: [0, 1.38, -0.355], color: GLASS, m: MAT.glass });
+  b.add(G.plane, { p: [0, 0.66, -2.458], r: [0, Math.PI, 0], s: [0.7, 0.22, 1], uv: V.grille, color: 0xffffff, m: MAT.plastic });
+  // load bed: dark floor, two tufted benches, passengers
+  b.add(rbox(1.56, 0.04, 2.7, 0.01, 1), { p: [0, 1.03, 1.0], color: 0x14141a, m: MAT.plastic });
+  for (const s of [-1, 1]) {
+    b.add(rbox(0.36, 0.14, 2.5, 0.05, 2), { p: [s * 0.6, 1.14, 1.05], color: 0xb01a22, m: MAT.vinyl, uv: V.tuft });
+    b.add(rbox(0.07, 0.34, 2.5, 0.03, 2), { p: [s * 0.8, 1.38, 1.05], color: 0xb01a22, m: MAT.vinyl, uv: V.tuft });
+    // frame hoops, side rails, roof rack, grab handles
+    for (const y of [1.56, 1.84]) b.add(tube([[s * 0.845, y, -0.32], [s * 0.85, y, 1.0], [s * 0.845, y, 2.36]], 0.02, 6), { color: CH, m: MAT.chrome });
+    b.add(tube([[s * 0.72, 2.34, -0.25], [s * 0.72, 2.4, 0.0], [s * 0.72, 2.4, 2.1], [s * 0.72, 2.34, 2.35]], 0.018, 6), { color: CH, m: MAT.chrome });
+    b.add(tube([[s * 0.8, 1.7, 2.42], [s * 0.86, 1.4, 2.5], [s * 0.8, 1.1, 2.42]], 0.016, 6), { color: CH, m: MAT.chrome });
+    // tail lamps + high-level indicators
+    b.add(lathe([[0.001, 0], [0.11, 0], [0.12, 0.02], [0.09, 0.035]], 14).rotateX(HP), { p: [s * 0.72, 0.84, 2.425], color: CH, m: MAT.chrome });
+    b.add(G.disc, { p: [s * 0.72, 0.84, 2.452], s: 0.09, uv: V.lensTail, color: TAIL, bright: 2.2, m: MAT.emis });
+    b.add(G.disc, { p: [s * 0.72, 0.62, 2.45], s: 0.06, uv: V.lensAmber, color: 0xffa020, bright: 1.6, m: MAT.emis });
+    b.add(G.sph, { p: [s * 0.82, 2.16, 2.47], s: [0.06, 0.035, 0.03], color: 0xffa020, bright: 2.6, m: MAT.emis });
+    // route board along the canopy
+    b.add(G.plane, { p: [s * 0.925, 2.1, 1.0], r: [0, s * HP, 0], s: [1.9, 0.2, 1], uv: V.route, color: 0xffffff, m: [0.5, 0, 0.3] });
+  }
+  for (const z of [-0.32, 1.02, 2.36]) {
+    b.add(tube([[-0.845, 1.0, z], [-0.85, 2.0, z], [-0.74, 2.18, z], [0, 2.22, z], [0.74, 2.18, z], [0.85, 2.0, z], [0.845, 1.0, z]], 0.024, 6, false, 3), { color: CH, m: MAT.chrome });
+  }
+  b.add(loft([
+    { z: -0.62, w: 0.8, y0: 2.2, y1: 2.24 }, { z: -0.5, w: 0.9, y0: 2.19, y1: 2.29 }, { z: 1.0, w: 0.92, y0: 2.19, y1: 2.31 }, { z: 2.5, w: 0.9, y0: 2.19, y1: 2.29 }, { z: 2.62, w: 0.8, y0: 2.2, y1: 2.24 },
+  ].map((s) => ({ n: 5, ...s })), 24), { color: BLUE, colorAt: (x, y) => (y > 2.27 ? 0xf0f0f0 : null) });
+  b.add(rbox(1.3, 0.05, 0.4, 0.02, 1), { p: [0, 0.46, 2.6], uv: V.chequer, color: 0xd0d4dc, m: MAT.steel }); // rear step
+  for (const s of [-1, 1]) b.limb([s * 0.5, 0.46, 2.4], [s * 0.5, 0.46, 2.6], 0.02, 0.02, { color: CH, m: MAT.chrome });
+  b.add(G.plane, { p: [0, 0.66, 2.445], s: [0.5, 0.25, 1], uv: V.plateTaxi, color: 0xffffff, m: [0.5, 0, 0.3] });
+  const lit = { m: [0.9, 0, 0.12], dim: 1.1 };
+  addPerson(b, -0.52, 1.6, -HP, R, { sit: true, y: 0.74, ...lit });
+  addPerson(b, 0.52, 0.5, HP, R, { sit: true, y: 0.74, ...lit, pose: 'phone' });
+  addPerson(b, 0.52, 1.5, HP, R, { sit: true, y: 0.74, ...lit });
+  arches(k, 0.87, [-1.55, 1.45], 0.335);
+  lights(k, tex, 0.72, 0.84, 2.45, -2.45, 0.9, 2.2);
+  return model(k, 'songthaew');
 }
 
-function motorbikeTaxi(M, tex) {
-  const k = kit(), D = tex.sign.decals;
-  const SKIN = 0xa8744e, VEST = 0xff6a00;
-  for (const z of [-0.64, 0.64]) {
-    k.matte.add(G.cyl, { p: [0, 0.29, z], r: WHEEL, s: [0.29, 0.1, 0.29], color: TYRE });
-    k.chrome.add(G.cyl, { p: [0, 0.29, z], r: WHEEL, s: [0.12, 0.11, 0.12], color: CH });
-  }
-  k.paint.add(G.box, { p: [0, 0.6, 0.05], s: [0.26, 0.3, 0.95], color: 0xc01820 });
-  k.paint.add(G.box, { p: [0, 0.8, -0.45], r: [-0.3, 0, 0], s: [0.34, 0.5, 0.16], color: 0xc01820 });
-  k.matte.add(G.box, { p: [0, 0.8, 0.28], s: [0.28, 0.09, 0.74], color: 0x101014 });
-  k.chrome.add(G.rod, { ...seg([0.16, 0.36, 0.1], [0.16, 0.42, 0.85], 0.08), color: CH }); // exhaust
-  k.chrome.add(G.rod, { ...seg([-0.34, 1.08, -0.42], [0.34, 1.08, -0.42], 0.035), color: CH });
-  k.emis.add(G.box, { p: [0, 0.8, 0.68], s: [0.16, 0.07, 0.04], color: TAIL, bright: 1.8 });
-  k.decal.add(G.plane, { p: [0, 0.62, 0.72], s: [0.24, 0.12, 1], uv: D.plateWhite, bright: 0.8 });
-  // rider: orange numbered vest, helmet
+// ---------------------------------------------------------------------------
+// Motorbike taxi: step-through scooter, rider in the orange numbered vest
+// ---------------------------------------------------------------------------
+function motorbikeTaxi(tex) {
+  const V = tex.veh.rects, k = kit(V), b = k.b;
+  const RED = 0xc01820, SKIN = 0xa8744e, VEST = 0xff6a00, r = 0.29;
+  k.wheels.push({ x: 0, z: -0.66, r, w: 0.5 }, { x: 0, z: 0.62, r, w: 0.55 });
+  // forks, front mudguard, headlight cowl, leg shield
+  for (const s of [-1, 1]) b.add(tube([[s * 0.075, r, -0.66], [s * 0.07, 0.7, -0.52], [s * 0.06, 1.0, -0.42]], 0.018, 6), { color: CH, m: MAT.chrome });
+  b.add(new THREE.TorusGeometry(r + 0.04, 0.03, 6, 14, Math.PI * 0.9).rotateY(HP).scale(2.6, 1, 1), { p: [0, r, -0.66], r: [0.35, 0, 0], color: RED });
+  b.add(loft([{ z: -0.62, w: 0.07, y0: 0.94, y1: 1.08, n: 2.4 }, { z: -0.56, w: 0.15, y0: 0.86, y1: 1.14, n: 2.6 }, { z: -0.44, w: 0.17, y0: 0.82, y1: 1.14, n: 3 }, { z: -0.36, w: 0.12, y0: 0.9, y1: 1.1, n: 3 }], 14), { color: RED });
+  b.add(G.disc, { p: [0, 1.01, -0.625], r: [0, Math.PI, 0], s: [0.07, 0.065, 1], uv: V.lensHead, color: 0xfff4d8, bright: 3.4, m: MAT.emis });
+  b.add(loft([{ z: -0.42, w: 0.2, y0: 0.42, y1: 0.9, n: 3, bw: 0.7 }, { z: -0.34, w: 0.23, y0: 0.38, y1: 0.92, n: 3.5, bw: 0.7 }, { z: -0.26, w: 0.18, y0: 0.4, y1: 0.86, n: 3 }], 14), { color: RED });
+  // frame spine, engine, footpegs, seat, tail
+  b.limb([0, 0.5, -0.3], [0, 0.62, 0.2], 0.07, 0.09, { color: RED });
+  b.add(rbox(0.24, 0.24, 0.4, 0.07, 2), { p: [0, 0.38, 0.02], color: 0x5a5c64, m: MAT.steel });
+  b.limb([-0.24, 0.3, 0.06], [0.24, 0.3, 0.06], 0.016, 0.016, { color: BLACK, m: MAT.rubber });
+  b.add(loft([{ z: -0.12, w: 0.1, y0: 0.72, y1: 0.8, n: 3 }, { z: 0.05, w: 0.15, y0: 0.72, y1: 0.86, n: 3 }, { z: 0.45, w: 0.16, y0: 0.74, y1: 0.89, n: 3 }, { z: 0.82, w: 0.12, y0: 0.78, y1: 0.9, n: 3 }], 12), { color: 0x16161a, m: MAT.vinyl });
+  b.add(loft([{ z: 0.1, w: 0.13, y0: 0.56, y1: 0.74, n: 3 }, { z: 0.5, w: 0.16, y0: 0.6, y1: 0.78, n: 3 }, { z: 0.88, w: 0.1, y0: 0.7, y1: 0.82, n: 2.6 }, { z: 0.98, w: 0.05, y0: 0.74, y1: 0.8, n: 2.4 }], 12), { color: RED });
+  b.add(new THREE.TorusGeometry(r + 0.04, 0.025, 6, 12, Math.PI * 0.7).rotateY(HP).scale(2.6, 1, 1), { p: [0, r, 0.62], r: [-0.5, 0, 0], color: BLACK, m: MAT.plastic });
+  b.limb([0.14, 0.34, 0.1], [0.16, 0.4, 0.92], 0.035, 0.05, { color: CH, m: MAT.chrome });                // exhaust
+  b.add(tube([[-0.13, 0.86, 0.6], [-0.15, 0.92, 0.9], [0, 0.94, 0.98], [0.15, 0.92, 0.9], [0.13, 0.86, 0.6]], 0.014, 5), { color: CH, m: MAT.chrome }); // grab rail
   for (const s of [-1, 1]) {
-    k.matte.add(G.box, { ...seg([s * 0.12, 0.9, 0.16], [s * 0.2, 0.84, -0.22], 0.14), color: 0x1c2030 });
-    k.matte.add(G.box, { ...seg([s * 0.2, 0.84, -0.22], [s * 0.2, 0.45, -0.12], 0.11), color: 0x1c2030 });
-    k.matte.add(G.box, { ...seg([s * 0.25, 1.42, 0.08], [s * 0.34, 1.2, -0.2], 0.1), color: 0x2a3a6a });
-    k.matte.add(G.box, { ...seg([s * 0.34, 1.2, -0.2], [s * 0.3, 1.1, -0.42], 0.085), color: SKIN });
+    b.add(tube([[s * 0.11, 0.66, 0.3], [s * 0.12, 0.5, 0.48], [s * 0.1, r, 0.62]], 0.016, 5), { color: CH, m: MAT.chrome }); // shocks
+    b.add(G.sph, { p: [s * 0.1, 0.78, 0.97], s: 0.025, color: 0xffa020, bright: 2.2, m: MAT.emis });
   }
-  k.matte.add(G.box, { p: [0, 1.2, 0.1], r: [-0.14, 0, 0], s: [0.42, 0.58, 0.24], color: VEST });
-  k.decal.add(G.plane, { p: [0, 1.22, 0.235], r: [-0.14, 0, 0], s: [0.32, 0.32, 1], uv: D.vest, bright: 0.9 });
-  k.matte.add(G.sph, { p: [0, 1.66, 0.0], s: [0.145, 0.15, 0.16], color: 0xf0f0f0 });
-  k.glow.add(G.plane, { p: [0, 0.8, 0.72], s: [0.7, 0.7, 1], color: TAIL, bright: 0.6, uv: tex.glow.dot });
-  k.glow.add(G.plane, { p: [0, 0.035, 2.6], r: FLAT, s: [1.0, 4.5, 1], color: TAIL, bright: 0.25, uv: tex.glow.streak });
-  return finish(k, M, 'motorbikeTaxi');
+  b.add(rbox(0.14, 0.06, 0.04, 0.02, 1), { p: [0, 0.8, 0.99], color: TAIL, bright: 2.3, m: MAT.emis });
+  b.add(G.plane, { p: [0, 0.6, 1.0], r: [-0.2, 0, 0], s: [0.22, 0.11, 1], uv: V.plateWhite, color: 0xffffff, m: [0.5, 0, 0.3] });
+  // handlebars + mirrors
+  b.add(tube([[-0.33, 1.1, -0.36], [-0.16, 1.13, -0.42], [0, 1.1, -0.44], [0.16, 1.13, -0.42], [0.33, 1.1, -0.36]], 0.016, 6), { color: CH, m: MAT.chrome });
+  for (const s of [-1, 1]) {
+    b.limb([s * 0.24, 1.115, -0.39], [s * 0.34, 1.1, -0.355], 0.024, 0.024, { color: BLACK, m: MAT.rubber });
+    b.add(tube([[s * 0.2, 1.13, -0.41], [s * 0.26, 1.3, -0.4], [s * 0.34, 1.38, -0.4]], 0.008, 4), { color: BLACK, m: MAT.plastic });
+    b.add(G.sph, { p: [s * 0.37, 1.4, -0.4], s: [0.06, 0.04, 0.012], color: 0xc8d8f0, m: [0.03, 1, 0] });
+  }
+  // rider
+  const cloth = (c) => ({ color: c, m: MAT.cloth }), skin = { color: SKIN, m: MAT.skin };
+  for (const s of [-1, 1]) {
+    b.limb([s * 0.11, 0.94, 0.2], [s * 0.2, 0.86, -0.18], 0.085, 0.07, cloth(0x1c2030));
+    b.limb([s * 0.2, 0.84, -0.18], [s * 0.2, 0.4, -0.08], 0.06, 0.048, cloth(0x1c2030));
+    b.limb([s * 0.2, 0.34, -0.04], [s * 0.2, 0.33, -0.2], 0.045, 0.04, cloth(0x101014));
+    const sh = [s * 0.21, 1.47, 0.1], el = [s * 0.31, 1.25, -0.14], hand = [s * 0.29, 1.12, -0.37];
+    b.limb(sh, el, 0.062, 0.052, cloth(0x2a3a6a));
+    b.limb(el, hand, 0.048, 0.04, skin);
+    b.add(G.sph, { p: hand, s: 0.045, ...skin });
+  }
+  b.add(rbox(0.4, 0.56, 0.26, 0.11, 3), { p: [0, 1.22, 0.12], r: [-0.16, 0, 0], ...cloth(VEST) });
+  b.limb([-0.16, 1.47, 0.09], [0.16, 1.47, 0.09], 0.07, 0.07, cloth(0x2a3a6a));
+  b.add(new THREE.SphereGeometry(1, 10, 6, HP - 0.8, 1.6, HP - 0.7, 1.4), { p: [0, 1.24, 0.12], r: [-0.16, 0, 0], s: [0.21, 0.26, 0.138], uv: V.vest, color: 0xffffff, m: [0.9, 0, 0.12] });
+  b.limb([0, 1.5, 0.08], [0, 1.6, 0.06], 0.05, 0.048, skin);
+  b.add(G.sph24, { p: [0, 1.7, 0.04], s: [0.14, 0.145, 0.155], color: 0xf2f2f2, m: [0.25, 0.1, 0] });            // helmet
+  b.add(G.sph, { p: [0, 1.67, -0.085], s: [0.1, 0.055, 0.05], color: 0x101420, m: MAT.glass });                 // visor
+  b.add(rbox(0.2, 0.02, 0.1, 0.008, 1), { p: [0, 1.73, -0.14], color: 0xf2f2f2, m: MAT.plastic });
+  k.glow.add(G.plane, { p: [0, 0.8, 1.03], s: [0.8, 0.8, 1], color: TAIL, bright: 0.6, uv: tex.glow.dot });
+  k.glow.add(G.plane, { p: [0, 0.035, 2.8], r: FLAT, s: [1.0, 4.5, 1], color: TAIL, bright: 0.25, uv: tex.glow.streak });
+  k.glow.add(G.plane, { p: [0, 0.035, -3.6], r: FLAT, s: [1.6, 6, 1], color: 0xfff0c8, bright: 0.14, uv: tex.glow.beam });
+  return model(k, 'motorbikeTaxi');
 }
 
+// ---------------------------------------------------------------------------
 export function buildTraffic(scene, tex, M) {
-  const L = STREET.lanes;
+  const L = STREET.lanes, V = tex.veh.rects;
   const list = [];
-  const put = (group, x, z, speed) => { group.position.set(x, 0, z); scene.add(group); list.push({ group, speed }); return group; };
+  const R0 = 0.315, W0 = 0.2; // the shared wheel is modelled at taxi size and scaled per instance
+  const wheelMesh = new THREE.InstancedMesh(wheelGeo(V, R0, W0, { slots: 5 }), M.veh, 48);
+  wheelMesh.name = 'trafficWheels'; wheelMesh.frustumCulled = false;
+  wheelMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+  scene.add(wheelMesh);
+  const slots = [];
+
+  const put = (m, x, z, speed) => {
+    const group = new THREE.Group(); group.name = m.name;
+    const body = new THREE.Mesh(m.geometry, M.veh); body.name = 'body';
+    const glow = new THREE.Mesh(m.glow, M.glow); glow.name = 'glow'; glow.renderOrder = 3;
+    group.add(body, glow);
+    group.position.set(x, 0, z); scene.add(group);
+    const v = { group, speed, odo: 0 };
+    for (const w of m.wheels) slots.push({ v, ...w });
+    list.push(v);
+    return group;
+  };
+  const pink = sedanTaxi(tex, { body: 0xff3fa4, top: 0xff3fa4, name: 'pinkTaxi' });
+  const green = sedanTaxi(tex, { body: 0x1e9a48, top: 0xf2c81a, name: 'greenYellowTaxi' });
+  const bike = motorbikeTaxi(tex);
   // parked at the kerb
-  put(sedanTaxi(M, tex, { body: 0xff3fa4, top: 0xff3fa4, name: 'pinkTaxi' }), 5.35, -24, 0);
-  put(cityBus(M, tex), -5.35, -58, 0);
-  put(songthaew(M, tex), -5.4, -116, 0);
+  put(pink, 5.35, -24, 0);
+  put(cityBus(tex), -5.35, -58, 0);
+  put(songthaew(tex), -5.4, -116, 0);
+  put(pink, 5.4, -150, 0);
   // moving (slower than the player, so you overtake them)
-  put(sedanTaxi(M, tex, { body: 0x1e9a48, top: 0xf2c81a, name: 'greenYellowTaxi' }), L[2] + 0.2, -46, 8);
-  put(motorbikeTaxi(M, tex), 3.7, -78, 10);
-  put(buildTukTuk(M, tex, {
+  put(green, L[2] + 0.2, -46, 8);
+  put(green, L[1] - 0.3, -148, 11.5);
+  put(bike, 3.7, -78, 10);
+  put(bike, 0.1, -182, 12.5);
+  const rival = buildTukTuk(M, tex, {
     body: 0x16a04a, roof: 0x0f7a38, seat: 0x26262c, led: 0x3dff8a, under: 0x3dff8a, trim: 0xffe14a,
-    banner: 'rivalBanner', plate: 'plateTaxi', driver: 0xe8c020,
-  }), L[1] - 0.3, -20, 11.5);
+    banner: 'rivalBanner', plate: 'plateTaxi', stripes: 'rivalStripes', lettering: 'rivalLettering', driver: 0xe8c020,
+  });
+  rival.position.set(L[1] - 0.3, 0, -20); scene.add(rival);
+  list.push({ group: rival, speed: 11.5, odo: 0, tuk: true });
+
+  wheelMesh.count = slots.length;
+  const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), e = new THREE.Euler(), p = new THREE.Vector3(), sc = new THREE.Vector3();
+  const place = () => {
+    slots.forEach((w, i) => {
+      const g = w.v.group.position, k = w.r / R0;
+      q.setFromEuler(e.set(-w.v.odo / w.r, 0, 0));
+      m4.compose(p.set(g.x + w.x, w.r, g.z + w.z), q, sc.set(w.w, k, k));
+      wheelMesh.setMatrixAt(i, m4);
+    });
+    wheelMesh.instanceMatrix.needsUpdate = true;
+  };
+  place();
 
   return {
-    list,
+    list, wheelMesh,
     /** Stage-0 traffic "AI": roll forward, wrap from beyond the gate to behind the start. */
     update(dt) {
       for (const v of list) {
         if (!v.speed) continue;
         v.group.position.z -= v.speed * dt;
+        v.odo += v.speed * dt;
         if (v.group.position.z < -232) v.group.position.z += 256;
+        if (v.tuk) spinWheels(v.group, v.odo);
       }
+      place();
     },
   };
 }

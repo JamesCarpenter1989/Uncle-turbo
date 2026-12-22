@@ -7,6 +7,7 @@
 // (see `shade`), so the city uses unlit MeshBasicMaterial.
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 
 /** Deterministic RNG (mulberry32) so the street looks the same every load. */
 export function rng(seed) {
@@ -28,10 +29,104 @@ export const G = {
   cyl6: new THREE.CylinderGeometry(1, 1, 1, 6),
   cone: new THREE.ConeGeometry(1, 1, 10),
   sph: new THREE.SphereGeometry(1, 12, 8),
+  sph8: new THREE.SphereGeometry(1, 8, 6),
   // 4-sided open tube lying along Z: cheap cables / rods (10 verts).
   rod: new THREE.CylinderGeometry(0.5, 0.5, 1, 4, 1, true).rotateX(Math.PI / 2),
   torus: new THREE.TorusGeometry(1, 0.08, 4, 10),
+  // smoother versions for hero objects (vehicles, people, gate)
+  cyl24: new THREE.CylinderGeometry(1, 1, 1, 24),
+  sph24: new THREE.SphereGeometry(1, 20, 14),
+  dome: new THREE.SphereGeometry(1, 20, 8, 0, Math.PI * 2, 0, Math.PI / 2),
+  disc: new THREE.CircleGeometry(1, 24),
+  ring: new THREE.TorusGeometry(1, 0.1, 8, 28),
 };
+
+/** [roughness, metalness, emissive] presets for the per-vertex PBR material (materials.js: M.veh). */
+export const MAT = {
+  paint: [0.26, 0.35, 0], matte: [0.92, 0, 0], rubber: [0.82, 0, 0], plastic: [0.45, 0.05, 0],
+  chrome: [0.09, 1, 0], steel: [0.34, 0.9, 0], glass: [0.04, 0.92, 0], skin: [0.55, 0, 0],
+  vinyl: [0.38, 0.05, 0], cloth: [0.95, 0, 0], emis: [1, 0, 1], gold: [0.22, 1, 0],
+};
+
+// ---------------------------------------------------------------------------
+// Rounded shape generators. All return geometry that Batch.add() accepts.
+// ---------------------------------------------------------------------------
+const _cache = new Map();
+const cached = (key, make) => { let g = _cache.get(key); if (!g) { g = make(); _cache.set(key, g); } return g; };
+
+/** Box with rounded edges, real size (use with s omitted). */
+export function rbox(w, h, d, r = 0.05, segs = 3) {
+  r = Math.min(r, w / 2 - 1e-4, h / 2 - 1e-4, d / 2 - 1e-4);
+  return cached(`rb${w}|${h}|${d}|${r}|${segs}`, () => new RoundedBoxGeometry(w, h, d, segs, r));
+}
+
+/** Smooth tube through points [[x,y,z],...]. */
+export function tube(pts, radius = 0.02, radial = 7, closed = false, per = 5) {
+  const curve = new THREE.CatmullRomCurve3(pts.map((p) => new THREE.Vector3(p[0], p[1], p[2])), closed, 'catmullrom', 0.35);
+  return new THREE.TubeGeometry(curve, Math.max(2, (pts.length - (closed ? 0 : 1)) * per), radius, radial, closed);
+}
+
+/** Solid of revolution about Y from a profile [[radius, y], ...] (bottom to top). */
+export function lathe(profile, segs = 20, arc = Math.PI * 2, start = 0) {
+  return new THREE.LatheGeometry(profile.map((p) => new THREE.Vector2(p[0], p[1])), segs, start, arc);
+}
+
+/**
+ * Lofted body: a skin stretched over cross-sections placed along Z.
+ * Each station: { z, w (half width), y0, y1, n (squareness: 2 = ellipse, 6 = boxy),
+ *                 tw (top width factor: tumblehome), bw (bottom width factor), x (centre offset) }
+ * This is what gives cars, fairings and roofs their rounded shells.
+ */
+export function loft(st, ring = 20, caps = true) {
+  const pos = [], uv = [], idx = [];
+  const S = st.length;
+  for (let i = 0; i < S; i++) {
+    const a = st[i], n = a.n ?? 4, tw = a.tw ?? 1, bw = a.bw ?? 1, e = 2 / n;
+    for (let j = 0; j < ring; j++) {
+      const ang = ((j + 0.5) / ring) * Math.PI * 2;
+      const c = Math.cos(ang), s = Math.sin(ang);
+      const ux = Math.sign(c) * Math.pow(Math.abs(c), e), uy = Math.sign(s) * Math.pow(Math.abs(s), e);
+      const t = (uy + 1) / 2;
+      pos.push((a.x ?? 0) + a.w * ux * (bw + (tw - bw) * t), a.y0 + (a.y1 - a.y0) * t, a.z);
+      uv.push(j / ring, i / (S - 1));
+    }
+  }
+  for (let i = 0; i < S - 1; i++) for (let j = 0; j < ring; j++) {
+    const a = i * ring + j, b = i * ring + ((j + 1) % ring), c = a + ring, d = b + ring;
+    idx.push(a, b, c, b, d, c);
+  }
+  if (caps) {
+    for (const [i, flip] of [[0, true], [S - 1, false]]) {
+      const a = st[i], ci = pos.length / 3;
+      pos.push(a.x ?? 0, (a.y0 + a.y1) / 2, a.z); uv.push(0.5, i ? 1 : 0);
+      for (let j = 0; j < ring; j++) {
+        const p = i * ring + j, q = i * ring + ((j + 1) % ring);
+        if (flip) idx.push(ci, q, p); else idx.push(ci, p, q);
+      }
+    }
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+  g.setIndex(idx);
+  g.computeVertexNormals();
+  // make sure the skin faces outwards (+X side of the middle ring must have normal.x > 0)
+  const mid = Math.floor(S / 2) * ring, zf = st[S - 1].z > st[0].z ? 1 : -1;
+  let nx = 0; for (let j = 0; j < ring; j++) nx += g.attributes.normal.getX(mid + j) * Math.sign(g.attributes.position.getX(mid + j) - (st[Math.floor(S / 2)].x ?? 0));
+  if (nx < 0) { for (let k = 0; k < idx.length; k += 3) { const t = idx[k + 1]; idx[k + 1] = idx[k + 2]; idx[k + 2] = t; } g.setIndex(idx); g.computeVertexNormals(); }
+  void zf;
+  return g;
+}
+
+/** Tapered capsule from a to b (rounded both ends): limbs, pipes, lamps. Returns Batch.add options + geometry. */
+export function limbGeo(len, ra, rb, segs = 10) {
+  return cached(`lb${len.toFixed(3)}|${ra}|${rb}|${segs}`, () => {
+    const prof = [], K = segs <= 6 ? 2 : 4;
+    for (let i = 0; i <= K; i++) { const t = (i / K) * Math.PI / 2; prof.push([Math.max(1e-4, ra * Math.sin(t)), -ra * Math.cos(t)]); }
+    for (let i = K; i >= 0; i--) { const t = (i / K) * Math.PI / 2; prof.push([Math.max(1e-4, rb * Math.sin(t)), len + rb * Math.cos(t)]); }
+    return lathe(prof, segs).rotateX(Math.PI / 2); // axis: +Z from a to b
+  });
+}
 
 const _m = new THREE.Matrix4(), _q = new THREE.Quaternion(), _e = new THREE.Euler();
 const _p = new THREE.Vector3(), _s = new THREE.Vector3(), _c = new THREE.Color(), _n = new THREE.Vector3();
@@ -64,6 +159,17 @@ export class Batch {
     this.geoms = [];
     this.shade = o.shade ?? 0;
     this.uv = o.uv ?? null;
+    this.pbr = !!o.pbr;      // adds a per-vertex `pbr` attribute [roughness, metalness, emissive]
+    this.m = o.m ?? MAT.matte;
+    this.anim = !!o.anim;    // adds a per-vertex `anim` attribute (people sway, see materials.js)
+  }
+
+  /** Rounded limb / pipe from a to b. */
+  limb(a, b, ra, rb = ra, o = {}) {
+    _a.fromArray(a); _b.fromArray(b);
+    const len = _a.distanceTo(_b);
+    const dir = _b.clone().sub(_a).normalize();
+    return this.add(limbGeo(len, ra, rb, o.segs ?? 10), { ...o, p: a, q: new THREE.Quaternion().setFromUnitVectors(_z, dir) });
   }
 
   /**
@@ -74,6 +180,11 @@ export class Batch {
    */
   add(geom, o = {}) {
     const g = geom.clone();
+    if (!g.index) { const ix = new Array(g.attributes.position.count); for (let i = 0; i < ix.length; i++) ix[i] = i; g.setIndex(ix); }
+    for (const k of Object.keys(g.attributes)) if (k !== 'position' && k !== 'normal' && k !== 'uv') g.deleteAttribute(k);
+    g.morphAttributes = {};
+    const colorAt = o.colorAt ? new Array(g.attributes.position.count) : null;
+    if (colorAt) { const ps = g.attributes.position; for (let i = 0; i < colorAt.length; i++) colorAt[i] = o.colorAt(ps.getX(i), ps.getY(i), ps.getZ(i)); }
     if (o.taper) {
       const pos = g.attributes.position;
       for (let i = 0; i < pos.count; i++) {
@@ -91,6 +202,7 @@ export class Batch {
     const bright = o.bright ?? 1, shade = o.shade ?? this.shade, nor = g.attributes.normal;
     for (let i = 0; i < n; i++) {
       let f = bright;
+      if (colorAt) _c.set(colorAt[i] ?? o.color ?? 0xffffff);
       if (shade) { _n.fromBufferAttribute(nor, i).normalize(); f *= 1 - shade + shade * (0.5 + 0.5 * _n.dot(LIGHT)); }
       col[i * 3] = _c.r * f; col[i * 3 + 1] = _c.g * f; col[i * 3 + 2] = _c.b * f;
     }
@@ -99,18 +211,59 @@ export class Batch {
     const r = o.uv || this.uv;
     if (r) {
       const uv = g.attributes.uv;
+      // extruded shapes carry world-space uvs: flatten them so they sample the swatch
+      let bad = false; for (let i = 0; i < n && !bad; i++) { const u = uv.getX(i), v = uv.getY(i); bad = u < -0.001 || u > 1.001 || v < -0.001 || v > 1.001; }
+      if (bad) for (let i = 0; i < n; i++) uv.setXY(i, 0.5, 0.5);
       for (let i = 0; i < n; i++) uv.setXY(i, r[0] + uv.getX(i) * (r[2] - r[0]), r[1] + uv.getY(i) * (r[3] - r[1]));
     }
+    if (this.pbr) {
+      const m = o.m ?? this.m, a = new Float32Array(n * 3);
+      for (let i = 0; i < n; i++) { a[i * 3] = m[0]; a[i * 3 + 1] = m[1]; a[i * 3 + 2] = m[2]; }
+      g.setAttribute('pbr', new THREE.BufferAttribute(a, 3));
+    }
+    if (this.anim) {
+      const m = o.anim ?? [0, 0, 0, 0], a = new Float32Array(n * 4);
+      for (let i = 0; i < n; i++) a.set(m, i * 4);
+      g.setAttribute('anim', new THREE.BufferAttribute(a, 4));
+    }
+    g.computeBoundingBox();
+    g.userData.cz = (g.boundingBox.min.z + g.boundingBox.max.z) / 2;
     this.geoms.push(g);
     return this;
   }
 
   get empty() { return this.geoms.length === 0; }
 
+  /** Merge into one BufferGeometry (for shared / instanced geometry). */
+  merge() { return mergeGeometries(this.geoms, false); }
+  geometry() { const g = this.merge(); this.geoms.forEach((x) => x.dispose()); this.geoms = []; return g; }
+
+  /**
+   * Merge into one mesh per `size`-metre slice of the street (along Z), so the
+   * slices behind the camera are frustum-culled instead of being transformed
+   * every frame. Returns an array of meshes.
+   */
+  buildChunks(material, name = '', size = 64) {
+    const groups = new Map();
+    for (const g of this.geoms) { const k = Math.floor(g.userData.cz / size); if (!groups.has(k)) groups.set(k, []); groups.get(k).push(g); }
+    const out = [];
+    for (const [k, list] of [...groups].sort((a, b) => b[0] - a[0])) {
+      const merged = mergeGeometries(list, false);
+      merged.computeBoundingSphere();
+      const mesh = new THREE.Mesh(merged, material);
+      mesh.name = `${name}${k}`;
+      mesh.userData.k = k; // slice index: covers z in [k*size, (k+1)*size]
+      out.push(mesh);
+    }
+    this.geoms.forEach((g) => g.dispose());
+    this.geoms = [];
+    return out;
+  }
+
   /** Merge everything into one mesh (one draw call). Returns null if empty. */
   build(material, name = '') {
     if (!this.geoms.length) return null;
-    const merged = mergeGeometries(this.geoms, false);
+    const merged = this.merge();
     this.geoms.forEach((g) => g.dispose());
     this.geoms = [];
     const mesh = new THREE.Mesh(merged, material);

@@ -16,6 +16,7 @@ export class ArcadeController {
     this.steer = 0;                  // smoothed steering input
     this.active = false;             // false = parked (start screen)
     this.time = 0;
+    this.odo = 0;                    // metres travelled (drives wheel spin)
   }
 
   update(dt, input) {
@@ -27,6 +28,7 @@ export class ArcadeController {
     this.steer += (input.steer - this.steer) * (1 - Math.exp(-dt * 6));
     // heading follows steering; no sideways drift when nearly stopped
     this.heading = this.steer * 0.34 * Math.min(1, this.speed / 5);
+    this.odo += this.speed * dt;
     this.x += Math.sin(this.heading) * this.speed * dt;
     this.z -= Math.cos(this.heading) * this.speed * dt;
     // clamp to the road and straighten up against the kerb
@@ -37,7 +39,7 @@ export class ArcadeController {
   }
 
   apply(group) {
-    const { body, steer } = group.userData;
+    const { body, steer, wheels, wheelRadius } = group.userData;
     group.position.set(this.x, 0, this.z);
     group.rotation.y = -this.heading;
     // three-wheelers lean OUT of the corner; plus a little engine shake
@@ -46,5 +48,9 @@ export class ArcadeController {
     body.rotation.x = Math.sin(this.time * 31) * 0.0035 * k;
     body.position.y = Math.abs(Math.sin(this.time * 17)) * 0.008 * k;
     steer.rotation.y = -this.steer * 0.3;
+    if (wheels) { // separate wheel meshes: spin with distance travelled
+      wheels.front.rotation.x = -this.odo / wheelRadius.front;
+      wheels.rearL.rotation.x = wheels.rearR.rotation.x = -this.odo / wheelRadius.rear;
+    }
   }
 }

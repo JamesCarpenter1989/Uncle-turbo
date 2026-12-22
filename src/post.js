@@ -26,10 +26,14 @@ const GrainShader = {
     }`,
 };
 
+// Three tiers. `reflection` = planar road-reflection resolution as a fraction of
+// the drawing buffer (0 = off, use the fake streak sprites instead).
 export const QUALITY = {
-  high: { pixelRatio: 1.5, post: true, glowBoost: 1.0 },
-  low: { pixelRatio: 1.0, post: false, glowBoost: 1.35 },
+  ultra: { label: 'Ultra', pixelRatio: 2.0, post: true, glowBoost: 1.0, lit: true, reflection: 0.5, bloomRes: 0.5 },
+  high: { label: 'High', pixelRatio: 1.5, post: true, glowBoost: 1.0, lit: true, reflection: 0.3, bloomRes: 0.5 },
+  low: { label: 'Low', pixelRatio: 1.0, post: false, glowBoost: 1.35, lit: false, reflection: 0, bloomRes: 0.5 },
 };
+export const TIERS = ['low', 'high', 'ultra'];
 
 export function createPost(renderer, scene, camera, glowMaterial) {
   const composer = new EffectComposer(renderer);
@@ -41,10 +45,13 @@ export function createPost(renderer, scene, camera, glowMaterial) {
   const grain = new ShaderPass(GrainShader);
   composer.addPass(grain);
 
-  let q = QUALITY.high, name = 'high';
+  let q = QUALITY.ultra, name = 'ultra';
   const api = {
     bloom,
     get quality() { return name; },
+    get settings() { return q; },
+    /** drawing-buffer size in pixels (for sizing the reflection target) */
+    get buffer() { const v = renderer.getDrawingBufferSize(new THREE.Vector2()); return [v.x, v.y]; },
     setQuality(n) {
       name = n; q = QUALITY[n];
       glowMaterial.color.setScalar(q.glowBoost);

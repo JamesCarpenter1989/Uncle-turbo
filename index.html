@@ -2,20 +2,82 @@
 <html lang="th">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="theme-color" content="#07051a">
+<link rel="icon" href="data:,">
+<meta name="mobile-web-app-capable" content="yes">
 <title>ลุงเทอร์โบ · Uncle Turbo</title>
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bungee&family=Kanit:ital,wght@1,800&display=swap">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bungee&family=Kanit:ital,wght@0,700;1,800&family=Noto+Sans+TC:wght@900&display=swap">
 <style>
-html,body{margin:0;height:100%;background:#0b0914;color:#fff;font-family:Kanit,system-ui,sans-serif}
-body{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px;text-align:center;padding:24px}
-h1{margin:0;font-style:italic;font-weight:800;font-size:clamp(56px,16vw,160px);line-height:1.2;color:transparent;-webkit-text-stroke:3px #ffb3d6;text-shadow:0 0 8px #ff2e88,0 0 28px #ff2e88,0 0 70px #ff2e88}
-p{margin:0;font-family:Bungee,sans-serif;letter-spacing:.16em;color:#d9fbff;text-shadow:0 0 10px #19e3ff}
-small{color:#a99fc0}
+html,body{margin:0;height:100%;overflow:hidden;background:#07051a;color:#fff;font-family:Kanit,system-ui,sans-serif;
+  touch-action:none;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none;-webkit-tap-highlight-color:transparent;overscroll-behavior:none}
+#game{position:fixed;inset:0;width:100%;height:100%;display:block}
+.hud{position:fixed;z-index:5;pointer-events:none;font-family:Bungee,system-ui,sans-serif;text-shadow:0 0 8px #000,0 1px 2px #000}
+#fps{top:calc(8px + env(safe-area-inset-top));left:calc(12px + env(safe-area-inset-left));font-size:12px;color:#9ff;opacity:.85}
+#build{bottom:calc(8px + env(safe-area-inset-bottom));left:calc(12px + env(safe-area-inset-left));font-size:11px;color:#c9b8e6;opacity:.8;letter-spacing:.06em}
+#speed{bottom:calc(10px + env(safe-area-inset-bottom));right:calc(16px + env(safe-area-inset-right));text-align:right;color:#d9fbff;text-shadow:0 0 10px #19e3ff,0 0 2px #000}
+#kmh{font-size:clamp(28px,7vh,46px);line-height:1}
+#speed small{display:block;font-size:11px;letter-spacing:.2em;color:#ffb3d6;text-shadow:0 0 8px #ff2e88}
+#hint{bottom:calc(14px + env(safe-area-inset-bottom));left:50%;transform:translateX(-50%);font-size:12px;letter-spacing:.12em;color:#ffd9ec;white-space:nowrap;transition:opacity .8s}
+#hint.gone{opacity:0}
+#quality{position:fixed;z-index:6;top:calc(8px + env(safe-area-inset-top));right:calc(12px + env(safe-area-inset-right));
+  font:12px Bungee,system-ui,sans-serif;letter-spacing:.06em;color:#d9fbff;background:rgba(10,6,30,.55);border:1px solid #19e3ff;border-radius:8px;
+  padding:8px 12px;min-height:36px;box-shadow:0 0 10px rgba(25,227,255,.45);touch-action:manipulation}
+#flash{position:fixed;inset:0;z-index:4;pointer-events:none;background:radial-gradient(circle,#ffd9a0 0%,#ff6aa8 45%,#2a0a3a 100%);opacity:0}
+#flash.fade{animation:flash .7s ease-out}
+@keyframes flash{0%{opacity:.95}100%{opacity:0}}
+/* Low quality has no shader vignette, so use a cheap CSS one instead */
+#grainless{position:fixed;inset:0;z-index:3;pointer-events:none;background:radial-gradient(ellipse at center,transparent 55%,rgba(4,2,14,.55) 100%)}
+#start{position:fixed;inset:0;z-index:10;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:1.2vh;text-align:center;
+  background:radial-gradient(ellipse at center,rgba(12,6,30,.35) 0%,rgba(7,5,26,.86) 80%);transition:opacity .5s;cursor:pointer;padding:16px}
+#start:not(.ready){background:#07051a}
+#start.gone{opacity:0;pointer-events:none}
+#logo{margin:0;font-family:Kanit,system-ui,sans-serif;font-style:italic;font-weight:800;font-size:clamp(48px,24vh,170px);line-height:1.25;color:transparent;
+  -webkit-text-stroke:2.5px #ffc4de;filter:drop-shadow(0 0 5px #ff2e88) drop-shadow(0 0 16px #ff2e88) drop-shadow(0 0 40px rgba(255,46,136,.7));padding:0 .2em}
+#sub{margin:0;font-family:Bungee,system-ui,sans-serif;font-size:clamp(16px,6vh,40px);letter-spacing:.18em;color:#d9fbff;text-shadow:0 0 8px #19e3ff,0 0 24px #19e3ff}
+#tap{margin:2vh 0 0;font-size:clamp(13px,4vh,22px);font-weight:700;letter-spacing:.08em;color:#fff3c4;text-shadow:0 0 10px #ffb020;animation:pulse 1.4s ease-in-out infinite}
+@keyframes pulse{50%{opacity:.35}}
+#rotate{position:fixed;inset:0;z-index:20;display:none;flex-direction:column;align-items:center;justify-content:center;gap:14px;background:#07051a;text-align:center;
+  font-family:Bungee,system-ui,sans-serif;color:#d9fbff;text-shadow:0 0 10px #19e3ff;padding:24px}
+#rotate .ph{width:54px;height:92px;border:3px solid #ffb3d6;border-radius:10px;box-shadow:0 0 16px #ff2e88;animation:turn 1.8s ease-in-out infinite}
+@keyframes turn{0%,20%{transform:rotate(0)}60%,100%{transform:rotate(90deg)}}
+#rotate span{font-family:Kanit,system-ui,sans-serif;font-weight:700;color:#ffd9ec;text-shadow:0 0 10px #ff2e88}
+@media (orientation:portrait) and (pointer:coarse){#rotate{display:flex}}
 </style>
+<script type="importmap">
+{
+  "imports": {
+    "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js",
+    "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"
+  }
+}
+</script>
 </head>
 <body>
-<h1>ลุงเทอร์โบ</h1>
-<p>UNCLE TURBO</p>
-<small>Coming soon · stage 0 next</small>
+<canvas id="game"></canvas>
+<div id="grainless" hidden></div>
+<div id="flash"></div>
+
+<div id="fps" class="hud">-- fps</div>
+<button id="quality" class="ui" type="button">Quality: High</button>
+<div id="build" class="hud">Stage 0 · look test</div>
+<div id="hint" class="hud">◀ HOLD LEFT &nbsp;·&nbsp; HOLD RIGHT ▶</div>
+<div id="speed" class="hud"><span id="kmh">0</span><small>KM/H</small></div>
+
+<div id="start">
+  <h1 id="logo">ลุงเทอร์โบ</h1>
+  <p id="sub">UNCLE TURBO</p>
+  <p id="tap">กำลังโหลด · LOADING…</p>
+</div>
+
+<div id="rotate">
+  <div class="ph"></div>
+  <div>ROTATE YOUR PHONE</div>
+  <span>หมุนโทรศัพท์เป็นแนวนอน</span>
+</div>
+
+<script type="module" src="./src/main.js"></script>
 </body>
 </html>

@@ -615,6 +615,15 @@ function buildSignAtlas(maxAniso) {
     D[key] = uvRect(S, S, x, y, w, h);
   };
   strip('hotel', 0, 400, '#12051a', 'HOTEL · โรงแรม', PINK);
+  { // stage 3: the hotel's blade sign stacks the letters, so note where each one sits in the strip just painted
+    const txt = 'HOTEL · โรงแรม', y = 1930, h = 114, w = 400;
+    fit(c, txt, w - 44, 64);
+    const x0 = w / 2 - c.measureText(txt).width / 2;
+    D.hotelLetters = [...'HOTEL'].map((ch, i) => {
+      const a = c.measureText(txt.slice(0, i)).width, b = c.measureText(txt.slice(0, i + 1)).width, pad = 5;
+      return { uv: uvRect(S, S, x0 + a - pad, y + 15, b - a + pad * 2, h - 30, 0), aspect: (b - a + pad * 2) / (h - 30) };
+    });
+  }
   strip('texas', 404, 520, '#04142c', 'ซอยเท็กซัส · SOI TEXAS', PINK);
   strip('closed', 928, 300, '#f6cf1a', 'ปิดถนน', '#b00d16', 0.0);
   strip('wat', 1232, 400, '#7c0a10', 'วัดไตรมิตร', GOLD, 0.6);

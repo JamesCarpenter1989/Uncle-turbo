@@ -145,6 +145,15 @@ vec2 utRot(vec2 p, float a) { float c = cos(a), s = sin(a); return vec2(p.x * c 
   }`);
   };
   M.people.customProgramCacheKey = () => 'people4';
+  // STAGE 3: people who cross the road are moved one by one from traffic.js: the same shader (walk cycle, jump-clear),
+  // without the stroll up and down the pavement.
+  M.walker = new THREE.MeshBasicMaterial({ map: tex.people.texture, vertexColors: true });
+  M.walker.onBeforeCompile = (shader) => {
+    M.people.onBeforeCompile(shader);
+    const a = shader.vertexShader.indexOf('wz = mod(anim.y'), b = shader.vertexShader.indexOf('transformed.x += wx;', a);
+    if (a > 0 && b > a) shader.vertexShader = shader.vertexShader.slice(0, a) + shader.vertexShader.slice(b + 'transformed.x += wx;'.length);
+  };
+  M.walker.customProgramCacheKey = () => 'walker1';
   M.road = new THREE.MeshBasicMaterial({ map: tex.asphalt.albedo, color: 0x8c86b4 }); // Low tier road
   // Road paint sits a hair above the asphalt; polygonOffset stops z-fighting far away.
   M.paintLines = new THREE.MeshBasicMaterial({

@@ -11,7 +11,9 @@
 //   controller.js the tuk-tuk as a Rapier ray-cast vehicle (3 wheels, high CoG, lift / drift / rollover) + TUNE
 //   physics.js    Rapier world: per-chunk colliders made near the player, kinematic traffic, scatter props, fixed 60 Hz step
 //   props.js      instanced stools / tables / bins that follow their physics bodies
-//   vehicles.js   taxis, bus, songthaew, motorbike (lofted bodies, instanced wheels)
+//   vehicles.js   taxis, private cars, bus, songthaew, motorbike: the MODELS (lofted bodies)
+//   traffic.js    STAGE 3: the drivers (car-following, lane changes, kerb stops, junction phases), the pool, people crossing
+//   audio.js      STAGE 3: placeholder horns (Web Audio, unlocked on the first tap)
 //   parts.js      wheels shared by every vehicle
 //   human.js      people: sculpted head, textured pedestrians / passengers (walk rig in materials.js)
 //   somchai.js    the hero driver, on his own atlas
@@ -31,7 +33,8 @@ import { buildTrack, wrapPi } from './track.js';
 import { buildTukTuk } from './tuktuk.js';
 import { TUNE } from './controller.js';
 import { createPhysics } from './physics.js';
-import { buildTraffic } from './vehicles.js';
+import { buildTraffic } from './traffic.js';
+import { createAudio } from './audio.js';
 import { createInput } from './input.js';
 import { createPost, QUALITY, TIERS, LOOK } from './post.js';
 import { createProbes } from './probe.js';
@@ -96,7 +99,8 @@ async function boot() {
   const t2 = performance.now();
   progress(0.92, 'กำลังปล่อยรถ · TRAFFIC…');
   await breathe();
-  const traffic = buildTraffic(scene, tex, M, track);
+  const audio = createAudio();
+  const traffic = buildTraffic(scene, tex, M, track, city, audio);
   const player = buildTukTuk(M, tex); // "Neon Tiger"
   scene.add(player);
   // ---- physics: colliders per chunk of the route (made as the tuk-tuk nears them), the tuk-tuk, traffic, scatter props ----
@@ -177,7 +181,7 @@ async function boot() {
   /** Everything back to the start line: tuk-tuk, traffic, props, camera. No flash, no fade. */
   const toStart = () => {
     const st = track.start;
-    traffic.reset();
+    traffic.reset(game.mode, track.sStart);
     phys.reset(st.x, st.z, st.heading);
     track.locate(st.x, st.z, st.heading, null, loc);
     game.time = 0; game.cp = 0; game.prevS = track.mainS(loc); game.progress = 0; game.lost = 0;
@@ -187,6 +191,7 @@ async function boot() {
   };
   const begin = (mode) => {
     started = true;
+    audio.unlock(); // (a tap or a key press: the browser lets the horns sound from here on)
     game.mode = mode;
     startEl.classList.add('gone'); finishEl.classList.remove('show');
     document.body.classList.add('playing');
@@ -251,7 +256,7 @@ async function boot() {
   };
 
   const debug = (window.__UT = {
-    renderer, scene, camera, ctrl, post, probes, traffic, player, city, M, fps: 0, calls: 0, tris: 0, cam: null,
+    renderer, scene, camera, ctrl, post, probes, traffic, audio, player, city, M, fps: 0, calls: 0, tris: 0, cam: null,
     track, loc, game, begin, toStart, // stage 2: the route, where the tuk-tuk is on it, the race state
     bootMs: { textures: Math.round(t1 - t0), city: Math.round(t2 - t1), rest: Math.round(performance.now() - t2) },
     // stage 1: physics, live tuning (__UT.TUNE.cogHeight = 0.9 ...), time on two wheels, cost per frame
@@ -318,7 +323,7 @@ async function boot() {
   let stuntText = '', stuntHold = 0;
   const portrait = window.matchMedia('(orientation: portrait) and (pointer: coarse)');
   let last = performance.now(), frames = 0, acc = 0, shownKmh = -1, shownT = '', shownP = -1;
-  const _pl = { s: null, lat: 0, speed: 0 };
+  const _pl = { x: 0, z: 0, vx: 0, vz: 0, heading: 0, path: null, s: 0, lat: 0, inside: false, ms: null, active: false };
 
   /** One frame of game time: input -> physics -> where on the route -> race -> model, traffic, camera -> draw. */
   function advance(dt, inp, draw = true) {
@@ -328,9 +333,11 @@ async function boot() {
     track.locate(ctrl.x, ctrl.z, ctrl.heading, loc.path, loc);
     updateRace(dt);
     city.dyn.sync(phys.props);
-    _pl.s = loc.path === track.main && loc.inside ? loc.s : null; _pl.lat = loc.lat; _pl.speed = ctrl.speed;
+    // the tuk-tuk as the traffic sees it (ms = how far along Yaowarat, Soi Texas included: the traffic lives around that)
+    _pl.x = ctrl.x; _pl.z = ctrl.z; _pl.vx = ctrl.vx; _pl.vz = ctrl.vz; _pl.heading = ctrl.heading;
+    _pl.path = loc.path; _pl.s = loc.s; _pl.lat = loc.lat; _pl.inside = loc.inside; _pl.ms = track.mainS(loc); _pl.active = true; // (behind the menu too: the traffic goes round the waiting tuk-tuk)
     updateCamera(dt);
-    traffic.update(dt, started ? _pl : null, camera.position);
+    traffic.update(dt, _pl, camera);
     M.uTime.value += dt;
     M.uPlayer.value.set(ctrl.x, ctrl.z, ctrl.vx, ctrl.vz);
     debug.chunksDrawn = city.update(camera);

@@ -26,6 +26,7 @@ export const PROP_TYPES = {
  * and removed again beyond FAR.
  */
 const NEAR = 110, FAR = 180;
+const VMAX = 30; // m/s: the fastest anything may throw the tuk-tuk (see step())
 export function createPhysics(RAPIER, o) {
   const world = new RAPIER.World({ x: 0, y: -9.81, z: 0 });
   world.timestep = STEP;
@@ -57,20 +58,20 @@ export function createPhysics(RAPIER, o) {
   // ---- traffic: kinematic boxes that follow the traffic (vehicles.js: position + yaw) and shove the tuk-tuk ------
   const traffic = (o.traffic || []).map((v) => {
     const b = v.box; // { min:[x,y,z], max:[x,y,z] } in the vehicle's own space
-    const body = world.createRigidBody(RAPIER.RigidBodyDesc.kinematicPositionBased().setTranslation(v.x, 0, v.z).setRotation(yawQ(v.yaw)));
+    const body = world.createRigidBody(RAPIER.RigidBodyDesc.kinematicPositionBased().setTranslation(v.x, v.y || 0, v.z).setRotation(yawQ(v.yaw)));
     const hx = (b.max[0] - b.min[0]) / 2, hy = (b.max[1] - b.min[1]) / 2 - 0.1, hz2 = (b.max[2] - b.min[2]) / 2, r = Math.min(0.18, hx * 0.4);
     world.createCollider(RAPIER.ColliderDesc.roundCuboid(Math.max(0.05, hx - r), hy - r, hz2 - r, r)
       .setTranslation((b.max[0] + b.min[0]) / 2, (b.max[1] + b.min[1]) / 2 + 0.1, (b.max[2] + b.min[2]) / 2)
       .setCollisionGroups(GROUPS.TRAFFIC).setFriction(0.3).setRestitution(0.2), body);
-    return { v, body, x: v.x, z: v.z, yaw: v.yaw, hx, hz: hz2 };
+    return { v, body, x: v.x, z: v.z, y: v.y || 0, yaw: v.yaw, hx, hz: hz2 };
   });
   const syncTraffic = () => {
     for (const t of traffic) {
-      const x = t.v.x, z = t.v.z, yaw = t.v.yaw;
-      if (x === t.x && z === t.z && yaw === t.yaw) continue;
-      if (Math.abs(z - t.z) > 4 || Math.abs(x - t.x) > 4) { t.body.setTranslation({ x, y: 0, z }, true); t.body.setRotation(yawQ(yaw), true); } // put somewhere else
-      else { t.body.setNextKinematicTranslation({ x, y: 0, z }); t.body.setNextKinematicRotation(yawQ(yaw)); }
-      t.x = x; t.z = z; t.yaw = yaw;
+      const x = t.v.x, z = t.v.z, yaw = t.v.yaw, y = t.v.y || 0; // stage 3: a vehicle back in the pool waits under the road (y = -40)
+      if (x === t.x && z === t.z && yaw === t.yaw && y === t.y) continue;
+      if (y !== t.y || Math.abs(z - t.z) > 4 || Math.abs(x - t.x) > 4) { t.body.setTranslation({ x, y, z }, true); t.body.setRotation(yawQ(yaw), true); } // put somewhere else
+      else { t.body.setNextKinematicTranslation({ x, y, z }); t.body.setNextKinematicRotation(yawQ(yaw)); }
+      t.x = x; t.z = z; t.y = y; t.yaw = yaw;
     }
   };
 
@@ -168,7 +169,7 @@ export function createPhysics(RAPIER, o) {
   const now = typeof performance !== 'undefined' ? () => performance.now() : () => 0;
   const api = {
     RAPIER, world, ctrl, props, traffic, TUNE, STEP,
-    ms: 0, msMax: 0, stepsPerFrame: 0, alpha: 0,
+    ms: 0, msMax: 0, stepsPerFrame: 0, alpha: 0, clamped: 0,
     get scattered() { return scattered; },
     step(input) {
       if (input) ctrl.setInput(input);
@@ -176,6 +177,16 @@ export function createPhysics(RAPIER, o) {
       syncTraffic();
       ctrl.preStep(STEP);
       world.step();
+      { // stage 3 safety net: a kinematic vehicle that ends up inside the tuk-tuk can fire it off like a cannon.
+        // Nothing in this game does 110 km/h, so anything beyond that is the solver, not driving. (Stage 4: raise VMAX if the boost needs it.)
+        const b = ctrl.body, lv = b.linvel(), h2 = lv.x * lv.x + lv.z * lv.z;
+        if (h2 > VMAX * VMAX || lv.y > 9) {
+          const k = h2 > VMAX * VMAX ? VMAX / Math.sqrt(h2) : 1, av = b.angvel(), a2 = av.x * av.x + av.y * av.y + av.z * av.z;
+          b.setLinvel({ x: lv.x * k, y: Math.min(lv.y, 9), z: lv.z * k }, true);
+          if (a2 > 64) { const q = 8 / Math.sqrt(a2); b.setAngvel({ x: av.x * q, y: av.y * q, z: av.z * q }, true); }
+          api.clamped++;
+        }
+      }
       ctrl.postStep(STEP);
       stepProps();
       steps++;

@@ -5,7 +5,29 @@ Built with Three.js + Rapier, played in the browser (phone landscape + gamepad),
 
 ## Status
 
-**Stage 2 · the full Yaowarat road** — a point-to-point race of ~1.37 km from the Chinatown Gate on Odeon Circle
+**Stage 3 · traffic and street life** — Yaowarat at night is busy now (`src/traffic.js`, `src/audio.js`):
+
+- **Drivers**: every mover follows whatever is ahead of it with a safe gap (IDM car-following), changes lane when the
+  next one is faster and there is room (indicators blink), and uses all four lanes: the kerb lanes are for getting
+  round things, stopping and turning off, so they are usually your way through. Brake, indicator, hazard and
+  reversing lights are driven by what the driver is doing.
+- **Personalities**: motorbike taxis ride the lane lines and filter to the front of a queue; pink and green-yellow
+  taxis pull in to the kerb with their hazards on to drop someone off; the red-and-cream buses call at bus stops
+  (blue signs), songthaews stop where they like; tuk-tuks push in; private cars plod. A driver boxed in behind a
+  parked car backs off and pulls out.
+- **Junctions** (Plaeng Nam, Mangkon, Ratchawong): a simple phase. Yaowarat is held at the zebra, people cross, and
+  traffic from the side road goes straight over or turns in; some of Yaowarat's traffic turns off. Run the red if you
+  dare. The two zebras away from junctions have their own little phase.
+- **You**: cut someone up and they brake, beep (placeholder Web Audio horns, unlocked on the first tap) and swerve if
+  they can; hit them and they stop with their hazards on for a moment, then carry on. They still shove the tuk-tuk.
+- **Soi Texas**: slow motorbikes going up and down, people wandering across the lane.
+- **Density**: a pool of 48 driven vehicles, ~36 of them on Yaowarat around you (spawned beyond the haze ahead or
+  behind the camera, never in view; `DENSITY` at the top of `src/traffic.js`), plus the soi and the side roads.
+  RACE: the start is clear for the countdown and the traffic is already flowing ahead. FREE DRIVE: it never ends.
+- Vehicles are drawn instanced per model (near ones also in the wet-road reflection), all wheels in one draw call,
+  all switched lights in one. `__UT.traffic.stats` / `.ms` (driver cost per frame) / `.crossings` / `.pool`.
+
+Stage 2 · the full Yaowarat road — a point-to-point race of ~1.37 km from the Chinatown Gate on Odeon Circle
 (Wat Traimit's gold-topped mondop beside it) west along Yaowarat's dragon curves to the finish banner near Saphan Han.
 
 - **Route** (`src/track.js`): the main road is a spline (one-way, four lanes) through the roundabout, past Soi Texas,
@@ -20,7 +42,7 @@ Built with Three.js + Rapier, played in the browser (phone landscape + gamepad),
   drop their small detail; people, stall carts, shop furniture and utility poles are instanced (`src/instances.js`).
 - **Physics**: colliders (kerbs, pavements, shop fronts, poles, carts, props) are generated per chunk from the spline and
   only exist near the tuk-tuk. Steering assists, rollover recovery (back onto the nearest lane, facing along the road)
-  and the camera all work from the road's direction where you are. Traffic follows the lanes of the spline.
+  and the camera all work from the road's direction where you are.
 - **Road**: less shiny than stage 1 (`ROAD` in `src/road.js`: reflection strength, wetness, roughness).
 
 Stage 1 driving, unchanged: the tuk-tuk is a real three-wheeler

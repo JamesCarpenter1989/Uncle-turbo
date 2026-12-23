@@ -6,7 +6,6 @@
 // All models face -Z (same way as the player: Yaowarat is one-way).
 import * as THREE from 'three';
 import { Batch, G, MAT, rbox, tube, lathe, loft, rng } from './kit.js';
-import { buildTukTuk, spinWheels } from './tuktuk.js';
 import { wheelGeo } from './parts.js';
 import { addPerson } from './human.js';
 
@@ -21,6 +20,7 @@ function kit(V) {
 /** Tail-light halos + the red smear they leave on the wet road behind + headlight pool. */
 function lights(k, tex, x, y, zTail, zHead, size, roadW) {
   const GL = tex.glow;
+  k.L = { x, y, zTail, zHead }; // where the lamps are: traffic.js hangs the brake / indicator / reversing lights there
   for (const s of [-1, 1]) k.glow.add(G.plane, { p: [s * x, y, zTail + 0.05], s: [size, size, 1], color: TAIL, bright: 0.4, uv: GL.dot });
   k.glow.add(G.plane, { p: [0, 0.035, zTail + 3.6], r: FLAT, s: [roadW, 7.5, 1], color: TAIL, bright: 0.45, uv: GL.streak });
   k.glow.add(G.plane, { p: [0, 0.035, zHead - 5], r: FLAT, s: [roadW * 1.5, 9, 1], color: 0xfff0c8, bright: 0.16, uv: GL.beam });
@@ -32,12 +32,12 @@ function arches(k, x, zs, r) {
     k.wheels.push({ x: s * (x - 0.075), z, r, w: 1 });
   }
 }
-const model = (k, name) => ({ name, geometry: k.b.geometry(), glass: k.gl.empty ? null : k.gl.geometry(), glow: k.glow.geometry(), wheels: k.wheels });
+const model = (k, name) => ({ name, geometry: k.b.geometry(), glass: k.gl.empty ? null : k.gl.geometry(), glow: k.glow.geometry(), wheels: k.wheels, L: k.L });
 
 // ---------------------------------------------------------------------------
 // Toyota-style saloon taxi
 // ---------------------------------------------------------------------------
-function sedanTaxi(tex, { body, top, name }) {
+function sedanTaxi(tex, { body, top, name, priv = false }) { // priv = a private car: no roof box, no door lettering
   const V = tex.veh.rects, k = kit(V), b = k.b;
   const two = top !== body;
   // lower body shell
@@ -70,7 +70,7 @@ function sedanTaxi(tex, { body, top, name }) {
     b.add(G.sph, { p: [s * 0.95, 1.04, -0.78], s: [0.09, 0.065, 0.05], color: two ? top : body });
     b.add(G.sph, { p: [s * 0.95, 1.04, -0.755], s: [0.075, 0.05, 0.03], color: 0xc8d8f0, m: [0.03, 1, 0] });
     // door lettering
-    b.add(G.plane, { p: [s * 0.893, 0.62, -0.3], r: [0, s * HP, 0], s: [0.7, 0.3, 1], uv: V.door, color: body, m: MAT.paint });
+    if (!priv) b.add(G.plane, { p: [s * 0.893, 0.62, -0.3], r: [0, s * HP, 0], s: [0.7, 0.3, 1], uv: V.door, color: body, m: MAT.paint });
     // headlights (swept-back) + fog lamps, tail lamps with amber + reverse segments
     b.add(rbox(0.4, 0.13, 0.16, 0.05, 2), { p: [s * 0.56, 0.76, -2.17], r: [0, s * 0.42, 0], color: 0xfff4d8, bright: 3.2, m: MAT.emis, uv: V.lensHead });
     b.add(G.sph, { p: [s * 0.64, 0.45, -2.2], s: [0.07, 0.045, 0.04], color: 0xfff0c0, bright: 2.2, m: MAT.emis });
@@ -88,11 +88,13 @@ function sedanTaxi(tex, { body, top, name }) {
   b.add(G.plane, { p: [0, 0.44, -2.3], r: [0, Math.PI, 0], s: [0.48, 0.24, 1], uv: V.plateTaxi, color: 0xffffff, m: [0.5, 0, 0.3] });
   b.limb([0.5, 0.27, 2.0], [0.5, 0.27, 2.3], 0.03, 0.03, { color: CH, m: MAT.chrome });
   b.add(tube([[0, 1.0, 1.75], [0.02, 1.3, 1.8], [0.02, 1.7, 2.0]], 0.006, 4), { color: BLACK, m: MAT.plastic }); // aerial
-  // lit TAXI-METER roof box
-  b.add(rbox(0.7, 0.2, 0.2, 0.05, 2), { p: [0, 1.6, 0.2], color: 0xffe14a, bright: 1.25, m: MAT.emis });
-  b.add(G.plane, { p: [0, 1.6, 0.31], s: [0.62, 0.18, 1], uv: V.taxi, color: 0xffffff, bright: 1.45, m: MAT.emis });
-  b.add(G.plane, { p: [0, 1.6, 0.09], r: [0, Math.PI, 0], s: [0.62, 0.18, 1], uv: V.taxi, color: 0xffffff, bright: 1.45, m: MAT.emis });
-  k.glow.add(G.plane, { p: [0, 1.6, 0.34], s: [1.6, 0.9, 1], color: 0xffd040, bright: 0.35, uv: tex.glow.dot });
+  if (!priv) {
+    // lit TAXI-METER roof box
+    b.add(rbox(0.7, 0.2, 0.2, 0.05, 2), { p: [0, 1.6, 0.2], color: 0xffe14a, bright: 1.25, m: MAT.emis });
+    b.add(G.plane, { p: [0, 1.6, 0.31], s: [0.62, 0.18, 1], uv: V.taxi, color: 0xffffff, bright: 1.45, m: MAT.emis });
+    b.add(G.plane, { p: [0, 1.6, 0.09], r: [0, Math.PI, 0], s: [0.62, 0.18, 1], uv: V.taxi, color: 0xffffff, bright: 1.45, m: MAT.emis });
+    k.glow.add(G.plane, { p: [0, 1.6, 0.34], s: [1.6, 0.9, 1], color: 0xffd040, bright: 0.35, uv: tex.glow.dot });
+  }
   arches(k, 0.895, [-1.42, 1.38], 0.315);
   lights(k, tex, 0.58, 0.84, 2.27, -2.27, 1.0, 2.4);
   return model(k, name);
@@ -318,123 +320,19 @@ function motorbikeTaxi(tex) {
   k.glow.add(G.plane, { p: [0, 0.8, 1.03], s: [0.8, 0.8, 1], color: TAIL, bright: 0.6, uv: tex.glow.dot });
   k.glow.add(G.plane, { p: [0, 0.035, 2.8], r: FLAT, s: [1.0, 4.5, 1], color: TAIL, bright: 0.25, uv: tex.glow.streak });
   k.glow.add(G.plane, { p: [0, 0.035, -3.6], r: FLAT, s: [1.6, 6, 1], color: 0xfff0c8, bright: 0.14, uv: tex.glow.beam });
+  k.L = { x: 0.1, y: 0.8, zTail: 0.99, zHead: -0.62, bike: true };
   return model(k, 'motorbikeTaxi');
 }
 
 // ---------------------------------------------------------------------------
-/**
- * STAGE 2: traffic lives on the track (track.js). Every vehicle has a path, a distance along it (s) and an offset from
- * the centre line (lat); its position and yaw come from the spline. Movers drive the main road's lanes and go round
- * again from the start when they reach the end; the rest are parked along the kerbs. Vehicles far from the camera are
- * hidden (and their wheels are not drawn). Smart behaviour (lane changes, horns) is stage 3.
- */
-export function buildTraffic(scene, tex, M, track) {
-  const main = track.main, L = main.lanes, V = tex.veh.rects;
-  const list = [];
-  const R0 = 0.315, W0 = 0.2; // the shared wheel is modelled at taxi size and scaled per instance
-  const slots = [];
-  const _o = {};
-
-  const setPose = (v) => {
-    const p = v.path, o = p.at(v.s, _o), [x, z] = p.w(v.lat, v.s);
-    v.x = x; v.z = z; v.yaw = -(o.h + (v.rev ? Math.PI : 0)); // three.js rotation about Y
-    v.group.position.set(x, 0, z); v.group.rotation.y = v.yaw;
-  };
-  /** m = model, path + s + lat = where, speed = cruise (0 = parked), rev = parked facing the other way. */
-  const put = (m, path, s, lat, speed = 0, rev = false) => {
-    const group = new THREE.Group(); group.name = m.name;
-    const body = new THREE.Mesh(m.geometry, M.veh); body.name = 'body';
-    const glow = new THREE.Mesh(m.glow, M.glow); glow.name = 'glow'; glow.renderOrder = 3;
-    group.add(body, glow);
-    if (m.glass) { const glass = new THREE.Mesh(m.glass, M.vehGlass); glass.name = 'glass'; glass.renderOrder = 1; group.add(glass); }
-    scene.add(group);
-    if (!m.geometry.boundingBox) m.geometry.computeBoundingBox();
-    const bb = m.geometry.boundingBox;
-    // cruise = the speed it wants to do; speed = what it is doing now; box = its size for physics.js
-    const v = { group, path, s, lat, rev, speed, cruise: speed, odo: 0, x: 0, z: 0, yaw: 0, home: { s, lat }, box: { min: bb.min.toArray(), max: bb.max.toArray() }, wheels: m.wheels };
-    for (const w of m.wheels) slots.push({ v, ...w });
-    setPose(v);
-    list.push(v);
-    return v;
-  };
-  const pink = sedanTaxi(tex, { body: 0xff3fa4, top: 0xff3fa4, name: 'pinkTaxi' });
-  const green = sedanTaxi(tex, { body: 0x1e9a48, top: 0xf2c81a, name: 'greenYellowTaxi' });
-  const bike = motorbikeTaxi(tex), bus = cityBus(tex), song = songthaew(tex);
-  const S0 = track.sStart, R = rng(2024);
-  // parked at the kerb, all along the route (never across a junction mouth)
-  const parked = [pink, bus, song, pink, green, song, pink, bus, green, pink, song, green, bus, pink];
-  for (let i = 0, s = S0 + 62; i < parked.length && s < track.sFinish - 30; i++, s += 78 + R() * 40) {
-    const side = i % 2 ? -1 : 1;
-    let ss = s;
-    for (let k = 0; k < 8 && (track.inCorridor(...main.w(side * 8, ss - 7), { except: main, margin: 3 }) || track.inCorridor(...main.w(side * 8, ss + 7), { except: main, margin: 3 })); k++) ss += 9;
-    put(parked[i], main, ss, side * 5.38);
-  }
-  // a couple parked just inside the crossing roads
-  track.cross.forEach((c, i) => { if (c.sMain !== undefined) { const far = c.capEnd ? c.len - 26 : 24; put(i % 2 ? green : pink, c, far, (i % 2 ? -1 : 1) * (c.halfRoad - 1.15), 0, i % 2 === 1); } });
-  // moving (slower than the player, so you overtake them): spread along the main road, lanes mixed
-  const movers = [[green, 8], [bike, 10], [green, 11.5], [bike, 12.5], [pink, 9], [song, 8.5], [bike, 11], [green, 10.5], [pink, 12], [bike, 9.5], [bus, 7.5], [green, 11], [bike, 12], [pink, 10]];
-  movers.forEach(([m, sp], i) => { // (the kerb lanes are left to the parked cars and the stalls)
-    const s = S0 + 96 + i * ((track.sFinish - S0 - 120) / movers.length) + R() * 20;
-    put(m, main, s, m === bike ? [0.1, 3.6, -3.5, 0.3][i % 4] : (i % 2 ? L[1] - 0.2 : L[2] + 0.2) + (R() - 0.5) * 0.3, sp);
-  });
-  const rival = buildTukTuk(M, tex, {
-    body: 0x16a04a, roof: 0x0f7a38, seat: 0x26262c, led: 0x3dff8a, under: 0x3dff8a, trim: 0xffe14a,
-    banner: 'rivalBanner', plate: 'plateTaxi', stripes: 'rivalStripes', lettering: 'rivalLettering', driver: 0xe8c020,
-  });
-  scene.add(rival);
-  { const v = { group: rival, path: main, s: S0 + 44, lat: L[1] - 0.3, rev: false, speed: 11.5, cruise: 11.5, odo: 0, x: 0, z: 0, yaw: 0, home: { s: S0 + 44, lat: L[1] - 0.3 }, tuk: true, wheels: [], box: { min: [-0.72, 0, -1.65], max: [0.72, 2.05, 1.6] } }; setPose(v); list.push(v); }
-
-  const wheelMesh = new THREE.InstancedMesh(wheelGeo(V, R0, W0, { slots: 5 }), M.veh, slots.length);
-  wheelMesh.name = 'trafficWheels'; wheelMesh.frustumCulled = false;
-  wheelMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
-  scene.add(wheelMesh);
-  const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), qy = new THREE.Quaternion(), e = new THREE.Euler(), p = new THREE.Vector3(), sc = new THREE.Vector3(), up = new THREE.Vector3(0, 1, 0);
-  /** Wheels of the vehicles that are being drawn (the rest are left out of the instance list). */
-  const place = () => {
-    let n = 0;
-    for (const w of slots) {
-      const v = w.v; if (!v.group.visible) continue;
-      const k = w.r / R0, c = Math.cos(v.yaw), sn = Math.sin(v.yaw);
-      q.setFromEuler(e.set(-v.odo / w.r, 0, 0)).premultiply(qy.setFromAxisAngle(up, v.yaw));
-      m4.compose(p.set(v.x + w.x * c + w.z * sn, w.r, v.z - w.x * sn + w.z * c), q, sc.set(w.w, k, k));
-      wheelMesh.setMatrixAt(n++, m4);
-    }
-    wheelMesh.count = n;
-    wheelMesh.instanceMatrix.needsUpdate = true;
-  };
-  place();
-
+/** STAGE 3: the models of the fleet (traffic.js draws them instanced and drives them). */
+export function buildModels(tex) {
   return {
-    list, wheelMesh,
-    /** Everything back where it started (race again). */
-    reset() { for (const v of list) { v.s = v.home.s; v.lat = v.home.lat; v.speed = v.cruise; v.odo = 0; setPose(v); } place(); },
-    /**
-     * Stage-0 traffic "AI": roll forward along the lane; round again from the start at the end of the road.
-     * Stage 1 manner: brake for the tuk-tuk if it is in the way just ahead (`player` = { s, lat on the main road, or
-     * s = null when it is somewhere else; speed along the road in m/s }), so traffic shoves it but does not bulldoze it.
-     * `cam` = { x, z }: vehicles more than `range` m from it are not drawn. Stage 3 replaces all of this.
-     */
-    update(dt, player, cam, range = 230) {
-      const end = main.len - 34;
-      for (const v of list) {
-        if (v.cruise) {
-          let want = v.cruise;
-          if (player && player.s !== null) {
-            const gap = (player.s - 1.6) - (v.s - v.box.min[2]); // road between its nose and the tuk-tuk's tail
-            const side = Math.abs(player.lat - v.lat) - (v.box.max[0] - v.box.min[0]) / 2 - 0.75;
-            if (side < 0.25 && gap > -3.5 && gap < 3 + v.speed * 0.9) want = Math.min(want, Math.max(0, Math.max(0, player.speed) + (gap - 1.5) * 1.2));
-          }
-          v.speed += Math.max(-9 * dt, Math.min(3 * dt, want - v.speed));
-          if (v.speed > 0) {
-            v.s += v.speed * dt; v.odo += v.speed * dt;
-            if (v.s > end) v.s = 4;
-            setPose(v);
-            if (v.tuk) spinWheels(v.group, v.odo);
-          } else v.speed = 0;
-        }
-        if (cam) v.group.visible = (v.x - cam.x) ** 2 + (v.z - cam.z) ** 2 < range * range;
-      }
-      place();
-    },
+    pink: sedanTaxi(tex, { body: 0xff3fa4, top: 0xff3fa4, name: 'pinkTaxi' }),
+    green: sedanTaxi(tex, { body: 0x1e9a48, top: 0xf2c81a, name: 'greenYellowTaxi' }),
+    carSilver: sedanTaxi(tex, { body: 0xb4b8c2, top: 0xb4b8c2, name: 'carSilver', priv: true }),
+    carWhite: sedanTaxi(tex, { body: 0xeeeae2, top: 0xeeeae2, name: 'carWhite', priv: true }),
+    carBlue: sedanTaxi(tex, { body: 0x1c2f6a, top: 0x1c2f6a, name: 'carBlue', priv: true }),
+    bus: cityBus(tex), song: songthaew(tex), bike: motorbikeTaxi(tex),
   };
 }

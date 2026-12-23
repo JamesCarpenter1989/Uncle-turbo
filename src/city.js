@@ -318,7 +318,7 @@ export async function buildCity(scene, tex, M, track, onProgress = () => {}) {
   const placeLots = (p, side) => {
     const R = rng(900 + p.index * 17 + (side > 0 ? 5 : 0)), grp = p.index * 2 + (side > 0 ? 1 : 0), spans = [];
     lotSpans.set(grp, spans);
-    let s = 0;
+    let s = 0, prevLot = null;
     const stretch = (s) => Math.max(0.3, 1 - side * p.curv(s) * p.wall); // how much longer / shorter the shop line is than the centre line
     while (s < p.len - 0.5) {
       const sp = specials.find((q) => q.p === p && q.side === side && !q.done && s >= q.s - 2.5);
@@ -333,6 +333,10 @@ export async function buildCity(scene, tex, M, track, onProgress = () => {}) {
       if (sp) sp.done = true;
       if (!L) { s += sp ? 0.01 : 0.6; continue; }
       lotsReg.push(L.rect);
+      // stage 3: the ends of a row (a road comes in beside it) show their flank: buildLot carries the facade round the corner
+      L.open0 = !prevLot || s - prevLot.s1 > 0.4; L.open1 = true;
+      if (prevLot && !L.open0) prevLot.open1 = false;
+      prevLot = L;
       L.h = 11.5 + R() * 4.5; L.special = sp || null; L.n = lotCount++;
       if (!sp) { L.si = nextShop(R, themeAt(p, s)); if (L.depth >= 3) spans.push([s, s + ds]); }
       job(p, (L.s0 + L.s1) / 2, sp ? (R2) => buildSpecial(L, R2) : (R2) => buildLot(L, R2));
@@ -409,6 +413,19 @@ export async function buildCity(scene, tex, M, track, onProgress = () => {}) {
       shopB.add(G.box, { p: [side * 10.04, oBot + 0.03, zc], s: [0.1, 0.06, ow], uv: S.steel, bright: 0.4 });
     }
     for (const sz of [-1, 1]) shopB.add(G.box, { p: [side * 10.04, (oTop + oBot) / 2, zc + sz * (ow / 2 - 0.02)], s: [0.09, oh, 0.05], uv: S.steel, bright: 0.45 });
+    // --- stage 3: an end-of-row flank is not a blank dark wall: upper floors from the facade picture, a shutter below ----
+    for (const [open, sz] of [[L.open0, 1], [L.open1, -1]]) {
+      if (!open || L.cap) continue;
+      const n = Math.max(1, Math.round(depth / w)), dw = depth / n, ub = Math.min(1, dw / w), rot = [0, sz > 0 ? 0 : Math.PI, 0];
+      for (let i = 0; i < n; i++) {
+        const cx = side * (10.05 + dw * (i + 0.5));
+        city.add(G.plane, { p: [cx, (oTop + h) / 2, sz * (z + 0.05)], r: rot, s: [dw, h - oTop, 1], uv: [r[0], r[3] - (r[3] - r[1]) * VT, r[0] + (r[2] - r[0]) * ub, r[3]], bright: 0.82, shade: 0 });
+        if (dw > 1.6) {
+          shopB.add(G.plane, { p: [cx, oTop / 2 + 0.05, sz * (z + 0.05)], r: rot, s: [dw - 0.5, oTop - 0.3, 1], uv: S.shutters[(L.n + i) % 2], bright: 0.44, shade: 0 });
+          city.add(G.box, { p: [cx, oTop + 0.02, sz * (z + 0.07)], s: [dw, 0.2, 0.12], uv: F.wall, bright: 0.66, shade: 0.4 });
+        }
+      }
+    }
     // --- real depth on the flat front -------------------------------------
     // party-wall pilaster, parapet coping, projecting signboard fascia (cut from the facade picture)
     city.add(G.box, { p: [side * 9.9, h / 2, z], s: [0.22, h, 0.36], uv: F.wall, bright: 0.62, shade: 0.4 });
@@ -493,7 +510,9 @@ export async function buildCity(scene, tex, M, track, onProgress = () => {}) {
     signs.add(G.plane, { p: [side * 6.86, 4.98, 0], r: face, s: [hotel ? 5.6 : 4.2, hotel ? 1.6 : 1.2, 1], uv: hotel ? SD.hotel : pick(R, Hs).uv, bright: 1.3 });
     city.add(G.box, { p: [side * 6.95, 4.98, 0], s: [0.14, hotel ? 1.8 : 1.4, hotel ? 5.8 : 4.4], color: 0x100e16 });
     if (hotel) {
-      for (const [zz, rr] of [[0.2, 0], [-0.2, Math.PI]]) signs.add(G.plane, { p: [side * 8.2, 16, w / 2 - 1 + zz * 0.5], r: [0, rr, HALF_PI], s: [13, 2.6, 1], uv: SD.hotel, bright: 1.35 });
+      // (stage 3: the blade reads downwards, a letter at a time, from both sides)
+      for (const [zz, rr] of [[0.2, 0], [-0.2, Math.PI]]) SD.hotelLetters.forEach((L5, i) => signs.add(G.plane, { p: [side * 8.2, 16 + (2 - i) * 2.5, w / 2 - 1 + zz * 0.5], r: [0, rr, 0], s: [Math.min(2.5, 2.1 * L5.aspect), 2.1, 1], uv: L5.uv, bright: 1.35 }));
+      for (const e of [-1, 1]) city.add(G.box, { p: [side * 8.2 + e * 1.38, 16, w / 2 - 1], s: [0.07, 13.2, 0.2], color: 0xff2e9a, bright: 1.5, shade: 0 });
       city.add(G.box, { p: [side * 8.2, 16, w / 2 - 1], s: [2.9, 13.4, 0.16], color: 0x100e16 });
       city.add(G.box, { p: [side * 9.5, 21, w / 2 - 1], s: [1.2, 0.12, 0.12], color: 0x15131c }); city.add(G.box, { p: [side * 9.5, 11, w / 2 - 1], s: [1.2, 0.12, 0.12], color: 0x15131c });
       glowV(side * 8.2, 16, w / 2 - 0.7, 8, 17, 0xff2e9a, 0.16); glowH(side * 5.5, w / 2 + 6, 4, 22, 0xff2e9a, 0.5);
@@ -710,6 +729,13 @@ export async function buildCity(scene, tex, M, track, onProgress = () => {}) {
     const R = rng(31337);
     for (const p of [main, ...track.cross]) {
       const isMain = p === main;
+      // stage 3: the stretch before Odeon Circle (the start line) is busy too: stalls on the pavements, knots of people
+      if (isMain) for (let s = track.sStart - 34, i = 0; s < track.sStart + 12; i++, s += 9.5 + R() * 3) {
+        const side = i % 2 ? 1 : -1, ss = s;
+        if (!clearOfRoads(p, side, s - 2, 4) || !hasFront(p, side, s)) continue;
+        job(p, s, (R2) => { frame(p, ss, side); addStall(C, placeKit, pick(R2, stallKits), side * 8.55, 0, R2, { onRoad: false }); });
+        job(p, s, (R2) => { frame(p, ss + 4.5, -side); C.person(i % 3 ? 'stand' : 'walk', -side * 8.3, 0, R2, 0, side > 0 ? Math.PI : 0); });
+      }
       // night-market stalls: on the pavements, some parked in the kerb lane. Thick on the seafood stretch.
       if (isMain) for (let s = track.sStart + 66, i = 0; s < MK.finish - 20; i++) {
         const th = themeAt(p, s), side = i % 2 ? 1 : -1, onRoad = i % 4 === 2, ss = s;
@@ -728,6 +754,21 @@ export async function buildCity(scene, tex, M, track, onProgress = () => {}) {
         if (isMain && Math.abs(s - MK.gate) < 34) continue;
         job(p, s, (R2) => { frame(p, ss, side); C.person(kind, side * (10 - p.sidewalk / 2 - 0.1), 0, R2, 0, side > 0 ? 0 : Math.PI); });
       }
+    }
+  }
+
+  // ---- stage 3: Odeon Circle is not an empty roundabout: stalls and knots of people on its pavement, all the way round ----
+  {
+    const R = rng(6161), p = ring;
+    for (let s = 2, i = 0; s < p.len - 4; i++, s += 6.5 + R() * 2.5) {
+      const ss = s, ii = i;
+      if (!clearOfRoads(p, 1, s - 2, 4) || !hasFront(p, 1, s)) continue;
+      job(p, s, (R2) => {
+        frame(p, ss, 1);
+        if (ii % 3 === 0) addStall(C, placeKit, pick(R2, stallKits), 8.55, 0, R2, { onRoad: false, tables: [[8.4, -2.2]] });
+        else if (ii % 3 === 1) C.person('stand', 8.4, 0, R2, 0, 0);
+        else addTable(C, 8.3, 0, R2, PAVE_Y); // a table of diners
+      });
     }
   }
 

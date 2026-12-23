@@ -6,7 +6,9 @@
 //   materials.js  the shared material set
 //   city.js       street, shophouses, signs, poles, gate, street life
 //   tuktuk.js     tuk-tuk MODEL (player + rival)        <- keep for stage 1
-//   controller.js arcade kinematic controller           <- replace with Rapier in stage 1
+//   controller.js the tuk-tuk as a Rapier ray-cast vehicle (3 wheels, high CoG, lift / drift / rollover) + TUNE
+//   physics.js    Rapier world: street colliders, kinematic traffic, scatter props, fixed 60 Hz step + interpolation
+//   props.js      instanced stools / tables / bins that follow their physics bodies
 //   vehicles.js   taxis, bus, songthaew, motorbike (lofted bodies, instanced wheels)
 //   parts.js      wheels shared by every vehicle
 //   human.js      people: sculpted head, textured pedestrians / passengers (walk rig in materials.js)
@@ -16,14 +18,16 @@
 //   vehtex.js     vehicle atlas: albedo + detail (normal / roughness) map
 //   probe.js      environment probes of the real street (fixed + live on Ultra)
 //   road.js       wet road: planar reflection (High/Ultra) or plain (Low)
-//   input.js      touch / keyboard
+//   input.js      touch / keyboard / gamepad
 //   post.js       MSAA scene target, bloom, tone mapping, grain, quality tiers
 import * as THREE from 'three';
+import RAPIER from '@dimforge/rapier3d-compat';
 import { buildTextures, FONT_PROBE_CJK, FONT_PROBE_THAI } from './textures.js';
 import { buildMaterials } from './materials.js';
 import { buildCity, STREET } from './city.js';
 import { buildTukTuk } from './tuktuk.js';
-import { ArcadeController } from './controller.js';
+import { TUNE } from './controller.js';
+import { createPhysics } from './physics.js';
 import { buildTraffic } from './vehicles.js';
 import { createInput } from './input.js';
 import { createPost, QUALITY, TIERS, LOOK } from './post.js';
@@ -60,7 +64,7 @@ async function boot() {
   const camera = new THREE.PerspectiveCamera(60, 1, 0.5, 1500);
   camera.layers.enable(1); // layer 1 = small props + pedestrians (left out of the road reflection)
 
-  await loadFonts();
+  await Promise.all([loadFonts(), RAPIER.init()]);
   await sleep(30); // let "loading…" paint before the canvas work blocks the thread
 
   const tex = buildTextures(renderer);
@@ -78,8 +82,20 @@ async function boot() {
   const traffic = buildTraffic(scene, tex, M);
   const player = buildTukTuk(M, tex); // "Neon Tiger"
   scene.add(player);
-  const ctrl = new ArcadeController();
-  const input = createInput(window);
+  // ---- physics (stage 1): the street's colliders, the tuk-tuk, kinematic traffic, scatter props ----
+  const phys = createPhysics(RAPIER, {
+    street: { halfRoad: STREET.halfRoad, sidewalk: STREET.sidewalk, zFront: 34, zBack: -262, zWallFront: 24, zWallBack: -250 },
+    obstacles: city.physics.obstacles,
+    props: city.physics.props,
+    traffic: traffic.list.map((v) => ({ get x() { return v.group.position.x; }, get z() { return v.group.position.z; }, box: v.box })),
+    roadHeading: () => 0, // stage 2: the track's direction at (x, z)
+  });
+  const ctrl = phys.ctrl;
+  const input = createInput(window, { buttons: { gas: $('btnGas'), brake: $('btnBrake'), drift: $('btnDrift'), auto: $('btnAuto') } });
+  // free the WASM world when the page goes away (and start clean if the browser brings the page back from its cache)
+  let dead = false;
+  window.addEventListener('pagehide', () => { if (!dead) { dead = true; phys.dispose(); } });
+  window.addEventListener('pageshow', (e) => { if (e.persisted && dead) location.reload(); });
   const post = createPost(renderer, scene, camera, M.glow);
   // Environment probes look at the street without the player and with the plain road
   // (the planar-reflection road would re-render itself for every cube face).
@@ -125,6 +141,7 @@ async function boot() {
     if (started) return;
     started = true;
     startEl.classList.add('gone');
+    document.body.classList.add('playing');
     ctrl.active = true;
     // Fullscreen + landscape lock where the browser allows it (Android Chrome does; iOS refuses).
     try {
@@ -140,25 +157,81 @@ async function boot() {
   startEl.addEventListener('click', start);
   window.addEventListener('keydown', (e) => { if (e.code === 'Enter' || e.code === 'Space') start(); });
 
-  const debug = (window.__UT = { renderer, scene, camera, ctrl, post, probes, traffic, player, city, M, fps: 0, calls: 0, tris: 0, cam: null });
+  const debug = (window.__UT = {
+    renderer, scene, camera, ctrl, post, probes, traffic, player, city, M, fps: 0, calls: 0, tris: 0, cam: null,
+    // stage 1: physics, live tuning (__UT.TUNE.cogHeight = 0.9 ...), time on two wheels, cost per frame
+    phys, TUNE, input, twoWheel: ctrl.twoWheel, get physMs() { return phys.ms; },
+  });
 
   // ---- chase camera -----------------------------------------------------------
-  const cam = { x: 0 };
+  // The stage 0 camera (smooth, a little behind and above, looking down the street) plus: it swings round when
+  // the tuk-tuk really turns, drops back under acceleration, widens a touch with speed, and shakes on a hit.
+  const cam = { x: 0, yaw: 0, lag: 0, fov: 60, shake: 0, shakeT: 0 };
+  const wrapPi = (a) => { a = (a + Math.PI) % (Math.PI * 2); if (a < 0) a += Math.PI * 2; return a - Math.PI; };
+  const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
   const updateCamera = (dt) => {
-    const tx = ctrl.x * 0.8;
+    const px = ctrl.x, pz = ctrl.z, T = ctrl.T;
+    // where it should look: mostly where the tuk-tuk is going (so a drift shows the tail out), a bit where it points
+    if (ctrl.upY > 0.6 && !ctrl.recovering) {
+      let dir = ctrl.heading;
+      if (ctrl.speed > 3) dir += wrapPi(Math.atan2(ctrl.vx, -ctrl.vz) - dir) * 0.6;
+      // gentle weaving barely moves the camera (the stage 0 look); a real change of direction brings it round
+      cam.yawT = dir - clamp(dir, -0.5, 0.5) * 0.72;
+    }
+    cam.yaw += wrapPi((cam.yawT || 0) - cam.yaw) * (1 - Math.exp(-dt * 2.4));
+    const sy = Math.sin(cam.yaw), cy = Math.cos(cam.yaw);
+    const k = clamp(Math.abs(ctrl.speed) / T.cruise, 0, 1.6);
+    cam.lag += (clamp(ctrl.accel * 0.075, -0.45, 0.7) - cam.lag) * (1 - Math.exp(-dt * 3.2)); // hangs back as it pulls away
+    const dist = 6.3 + 0.7 * k + cam.lag;
+    const tx = px * (0.8 + 0.2 * Math.abs(sy)) - sy * dist;
     cam.x += (tx - cam.x) * (1 - Math.exp(-dt * 4.5));
-    const k = ctrl.speed / ctrl.cruise;
-    camera.position.set(cam.x, 2.2, ctrl.z + 6.3 + 0.7 * k);
-    camera.lookAt(cam.x + (ctrl.x - cam.x) * 0.5 + ctrl.steer * 0.8, 1.5, ctrl.z - 14);
-    camera.rotation.z -= ctrl.steer * 0.014; // a touch of roll into the turn
+    cam.x = clamp(cam.x, -9.2, 9.2); // never inside the shop fronts
+    const e = cam.x - (px - sy * dist);
+    // impacts: a short, smooth, low-frequency shake (no per-frame noise: that would flicker)
+    if (ctrl.impact > 0) { cam.shake = Math.max(cam.shake, clamp(ctrl.impact / 9, 0.12, 1)); ctrl.impact = 0; }
+    cam.shake *= Math.exp(-dt * 5.5); cam.shakeT += dt;
+    const sh = cam.shake > 0.004 ? cam.shake : 0, st = cam.shakeT;
+    camera.position.set(cam.x + Math.sin(st * 38) * 0.035 * sh, 2.2 + Math.max(0, ctrl.pose.y) * 0.5 + Math.sin(st * 47 + 1) * 0.03 * sh, pz + cy * dist);
+    camera.lookAt(px + sy * 14 + e * 0.5 + ctrl.steer * 0.8 * cy, 1.5, pz - cy * 14 + ctrl.steer * 0.8 * sy);
+    camera.rotateZ(-ctrl.steer * 0.014 + Math.sin(st * 31) * 0.006 * sh); // a touch of roll into the turn
+    // slightly wider lens at speed
+    const f = clamp((Math.abs(ctrl.speed) - T.cruise * 0.9) / (T.topSpeed * 1.2 - T.cruise * 0.9), 0, 1);
+    const fovT = 60 + 7 * f * f * (3 - 2 * f);
+    cam.fov += (fovT - cam.fov) * (1 - Math.exp(-dt * 2.5));
+    if (Math.abs(camera.fov - cam.fov) > 0.02) { camera.fov = cam.fov; camera.updateProjectionMatrix(); }
     const o = debug.cam; // debug: __UT.cam = { pos:[x,y,z], look:[x,y,z] } relative to the tuk-tuk
     if (o) { camera.position.set(ctrl.x + o.pos[0], o.pos[1], ctrl.z + o.pos[2]); camera.lookAt(ctrl.x + o.look[0], o.look[1], ctrl.z + o.look[2]); }
   };
 
   // ---- loop -------------------------------------------------------------------
-  const fpsEl = $('fps'), speedEl = $('kmh'), flash = $('flash'), hint = $('hint');
+  const fpsEl = $('fps'), speedEl = $('kmh'), flash = $('flash'), hint = $('hint'), stunt = $('stunt');
+  let stuntText = '', stuntHold = 0;
   const portrait = window.matchMedia('(orientation: portrait) and (pointer: coarse)');
   let last = performance.now(), frames = 0, acc = 0, shownKmh = -1;
+
+  /** One frame of game time: input -> physics -> model, traffic, camera -> draw. */
+  function advance(dt, inp, draw = true) {
+    // physics: fixed 60 Hz steps, then the poses are blended for this frame
+    phys.update(dt, inp);
+    if (ctrl.cur.z < STREET.loopAt) { // under the gate -> back to the start: tuk-tuk and camera move together, speed and attitude kept
+      phys.wrap(-STREET.loopAt);
+      ctrl.interpolate(phys.alpha);
+      flash.classList.remove('fade'); void flash.offsetWidth; flash.classList.add('fade');
+    }
+    ctrl.apply(player);
+    city.dyn.sync(phys.props);
+    traffic.update(dt, started ? { x: ctrl.x, z: ctrl.z, speed: -ctrl.vz } : null);
+    M.uTime.value += dt;
+    M.uPlayer.value.set(ctrl.x, ctrl.z, ctrl.vx, ctrl.vz);
+    updateCamera(dt);
+    city.update(camera.position.z);
+    if (!draw) return;
+    renderer.info.reset();
+    probes.update(dt, ctrl.x, ctrl.z, ctrl.vz);
+    post.render(dt);
+  }
+  // debug / test rig: __UT.manual = true stops the loop driving the game; __UT.advance(dt, input, draw) steps it by hand
+  debug.manual = false; debug.advance = advance;
 
   function frame(now) {
     requestAnimationFrame(frame);
@@ -166,27 +239,20 @@ async function boot() {
     // step used to drive the probe cross-fade far out of range: blown-out reflections for the first second or two)
     const dt = Math.max(0, Math.min(0.05, (now - last) / 1000));
     last = now;
-    if (document.hidden || portrait.matches) return; // paused behind the rotate overlay
+    if (dead || debug.manual || document.hidden || portrait.matches) return; // paused behind the rotate overlay
 
     const inp = input.poll();
     if (started && inp.steer !== 0 && !hint.classList.contains('gone')) hint.classList.add('gone');
-    ctrl.update(dt, inp);
-    if (ctrl.z < STREET.loopAt) { // stage 0: under the gate -> back to the start
-      ctrl.z -= STREET.loopAt;
-      flash.classList.remove('fade'); void flash.offsetWidth; flash.classList.add('fade');
-    }
-    ctrl.apply(player);
-    traffic.update(dt);
-    M.uTime.value += dt;
-    updateCamera(dt);
-    city.update(camera.position.z);
+    advance(dt, inp);
 
-    renderer.info.reset();
-    probes.update(dt, ctrl.x, ctrl.z, -ctrl.speed);
-    post.render(dt);
-
-    const kmh = Math.round(ctrl.speed * 3.6);
+    const kmh = Math.round(Math.abs(ctrl.speed) * 3.6);
     if (kmh !== shownKmh) { shownKmh = kmh; speedEl.textContent = kmh; }
+
+    // temporary stunt read-out (stage 4 turns these into bonuses)
+    const tw = ctrl.twoWheel;
+    const text = ctrl.recovering || ctrl.rolled ? 'โอ๊ย! · OOPS' : tw.active && tw.time > 0.35 ? 'TWO WHEELS ' + tw.time.toFixed(1) + 's' : ctrl.drifting && ctrl.driftTime > 0.25 ? 'DRIFT' : '';
+    if (text) { stuntHold = 0.6; if (text !== stuntText) { stuntText = text; stunt.textContent = text; stunt.classList.add('show'); } }
+    else if (stuntText && (stuntHold -= dt) <= 0) { stuntText = ''; stunt.classList.remove('show'); }
 
     frames++; acc += dt;
     if (acc >= 0.5) {

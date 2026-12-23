@@ -5,8 +5,23 @@ Built with Three.js + Rapier, played in the browser (phone landscape + gamepad),
 
 ## Status
 
-**Stage 0.7 · realism pass** — 200 m of Yaowarat Road at night with simple arcade steering (no physics yet).
-Hold the left / right half of the screen to steer (or arrow keys / WASD).
+**Stage 1 · tuk-tuk physics** — 200 m of Yaowarat Road at night, and the tuk-tuk is now a real three-wheeler
+(Rapier ray-cast vehicle: one steered front wheel, two driven rear wheels, high centre of gravity, soft springs).
+
+- **Steer**: hold the left / right half of the screen, arrows / A-D, or the left stick. A tap is a lane change;
+  the steering self-centres along the street.
+- **GAS / BRAKE / DRIFT** buttons (W-Up / S-Down / Space, RT / LT / A on a gamepad). `AUTO GAS` (top-right, on by
+  default) cruises at ~49 km/h by itself; GAS takes it to ~70. BRAKE stops, then reverses.
+- **Two-wheel lift**: hold a hard turn at speed and the inside rear wheel comes up. Keep steering into it to hold
+  it there, ease off to drop it. Time on two wheels is tracked (`__UT.twoWheel`).
+- **Drift**: hold DRIFT and steer; the tail swings out. Let go (or counter-steer) and it comes back into line.
+- **Rollover**: flick it or corner flat out with GAS held and it goes over; after 1.5 s it hops back onto its wheels.
+- Kerbs can be mounted, poles / carts / shop fronts are solid, traffic shoves you, stools, tables and bins scatter,
+  pedestrians jump out of the way.
+
+Tuning: `TUNE` at the top of `src/controller.js` (CoG height, grip, drift, lift, steering assists). It is live:
+`__UT.TUNE.cogHeight = 0.9` in the console takes effect at once. Physics runs at a fixed 60 Hz with
+interpolation (`src/physics.js`); `__UT.physMs` is its cost per frame.
 
 Quality button (top-right) cycles **Ultra → High → Low**. Ultra is the default; if the frame rate stays
 under ~50 fps for 3 s the game steps down one tier by itself. Add `?q=ultra`, `?q=high` or `?q=low` to the
@@ -23,6 +38,7 @@ interior. Asset and licence notes: `CREDITS.md`.
 
 Look tuning lives in one place: `LOOK` in `src/post.js` (exposure, bloom threshold / strength / spread, grain).
 
-No build step: plain ES modules in `src/`, Three.js r170 from jsDelivr via an import map. Everything
+No build step: plain ES modules in `src/`, Three.js r170 and Rapier 0.14.0 (`@dimforge/rapier3d-compat`) from
+jsDelivr via an import map. Everything
 (textures included) is generated in code at load time. To run locally, serve the folder with any static
 server, e.g. `npx serve .`

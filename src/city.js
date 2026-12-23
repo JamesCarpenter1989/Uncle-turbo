@@ -13,6 +13,7 @@ import { Batch, G, rng, pick, seg, rbox, tube, lathe } from './kit.js';
 import { SHOPS, KIND_LIGHT } from './textures.js';
 import { addPerson } from './human.js';
 import { buildRoad } from './road.js';
+import { buildDynamicProps } from './props.js';
 
 export const STREET = {
   halfRoad: 7,        // kerb to centre line
@@ -45,6 +46,8 @@ export function buildCity(scene, tex, M) {
   const glow = new Batch(), glowRoad = new Batch();
   const lines = new Batch();
   const towers = new Batch({ shade: 0.3 });
+  // stage 1 physics: fixed things to bump into, and the light props that scatter (drawn instanced, see props.js)
+  const phys = { obstacles: [], props: [] };
 
   // -- glow helpers ---------------------------------------------------------
   /** Upright halo facing the chase camera (+Z). */
@@ -265,6 +268,7 @@ export function buildCity(scene, tex, M) {
     for (let z = 12 + (side > 0 ? -9 : 0); z > -196; z -= 20) poleZ.push(z);
     poleZ.forEach((z, i) => {
       city.add(poleGeo, { p: [px, 0, z], color: 0x55535c, bright: 0.6 }); // tapered concrete pole
+      phys.obstacles.push({ shape: 'cyl', x: px, z, r: 0.2, hh: 3 });
       city.add(G.box, { p: [px, 1.0, z], s: [0.36, 0.5, 0.05], color: 0xe8e4dc, bright: 0.3 }); // old posters
       city.add(G.box, { p: [px + side * 0.01, 1.7, z + 0.17], s: [0.3, 0.42, 0.02], color: pick(R, [0xd8c060, 0x60a0d8, 0xd86060]), bright: 0.3 });
       for (const y of [8.6, 7.7, 6.8]) {
@@ -327,7 +331,10 @@ export function buildCity(scene, tex, M) {
   glowH(0, -100, 15, 220, 0x8a2a90, 0.14, 'dot'); // sky glow on wet asphalt
 
   buildGate(city, signs, glowV, glowH, tex);
-  buildStreetLife(props, people, walkers, glowV, glowH, R, S);
+  for (const s of [-1, 1]) { // gate pillars: the stone plinths
+    phys.obstacles.push({ shape: 'box', x: s * 7.7, z: STREET.gateZ, hx: 1.0, hy: 1.5, hz: 1.0 }, { shape: 'box', x: s * 9.55, z: STREET.gateZ, hx: 0.58, hy: 1.5, hz: 0.58 });
+  }
+  buildStreetLife(props, people, walkers, glowV, glowH, R, S, phys);
   buildTowers(towers, city, signs, glowV, R, tex);
 
   // -- assemble -------------------------------------------------------------
@@ -343,7 +350,9 @@ export function buildCity(scene, tex, M) {
   const peopleMeshes = people.buildChunks(M.people, 'people');
   const walkerMesh = walkers.build(M.people, 'walkers');
   walkerMesh.frustumCulled = false;
-  for (const m of [...propMeshes, ...peopleMeshes, walkerMesh]) m.layers.set(1);
+  const dyn = buildDynamicProps(phys.props, dynGeometry(S), M.shop);
+  for (const m of [...propMeshes, ...peopleMeshes, walkerMesh, ...dyn.meshes]) m.layers.set(1);
+  for (const m of dyn.meshes) group.add(m);
   const whole = [signs.build(M.sign, 'signs'), lines.build(M.paintLines, 'roadPaint'), towers.build(M.tower, 'towers')];
   const glowMesh = glow.build(M.glow, 'cityGlow');
   const glowRoadMesh = glowRoad.build(M.glowRoad, 'roadStreaks');
@@ -361,6 +370,8 @@ export function buildCity(scene, tex, M) {
   scene.add(group);
   return {
     group, buildingCount: count, road, shops: shopList, peopleSpots,
+    physics: phys, // { obstacles, props } for physics.js
+    dyn,           // instanced scatter props: dyn.sync(physicsProps)
     /** Small props and pedestrians more than ~140 m ahead are lost in the haze: skip drawing them. */
     update(camZ) {
       for (const m of propMeshes) m.visible = camZ - (m.userData.k + 1) * 64 < 140;
@@ -371,6 +382,7 @@ export function buildCity(scene, tex, M) {
       for (const m of cityMeshes) m.material = lit ? M.city : M.cityBasic;
       for (const m of shopMeshes) m.material = lit ? M.shop : M.shopBasic;
       for (const m of propMeshes) m.material = lit ? M.shop : M.shopBasic;
+      for (const m of dyn.meshes) m.material = lit ? M.shop : M.shopBasic;
       road.setReflection(reflection, bufW, bufH);
       M.glowRoad.color.setScalar(M.glow.color.r * (reflection > 0 ? 0.38 : 1));
     },
@@ -605,7 +617,31 @@ function buildGate(city, signs, glowV, glowH, tex) {
 // ---------------------------------------------------------------------------
 const stoolGeo = lathe([[0.14, 0], [0.15, 0.02], [0.12, 0.4], [0.14, 0.43], [0.13, 0.45], [0.001, 0.45]], 8);
 
-function addStall(b, people, glowV, glowH, x, z, R, F) {
+const PAVE_Y = 0.165; // top of the pavement (physics.js uses the same height)
+
+/** The scatterable props, modelled once at the origin (base centre) and drawn instanced (props.js). */
+function dynGeometry(F) {
+  const mk = (fn) => { const b = new Batch({ shade: 0.45, uv: F.grime, uvHot: F.white }); fn(b); return b.geometry(); };
+  const gl = { uv: F.gloss };
+  return {
+    stool: mk((b) => b.add(stoolGeo, { color: 0xffffff, bright: 0.78, uv: F.plastic })), // colour per instance
+    table: mk((b) => { // folding steel table with its bowls, tissue box and condiments
+      b.add(G.box, { p: [0, 0.74, 0], s: [0.86, 0.035, 0.86], uv: F.steel, bright: 0.95 });
+      for (const lx of [-0.36, 0.36]) for (const lz of [-0.36, 0.36]) b.add(G.box, { p: [lx, 0.36, lz], s: [0.03, 0.74, 0.03], color: 0x70767c, bright: 0.8 });
+      for (let i = 0; i < 2; i++) b.add(lathe([[0.001, 0], [0.06, 0.01], [0.11, 0.07], [0.105, 0.07], [0.001, 0.03]], 8), { p: [-0.2 + i * 0.4, 0.76, i ? 0.15 : -0.12], color: 0xf0f4f8, bright: 0.95, ...gl });
+      b.add(rbox(0.16, 0.1, 0.1, 0.02, 1), { p: [0.05, 0.81, 0.28], color: 0xff8ab8, bright: 0.9 });
+      for (let i = 0; i < 3; i++) b.add(G.cyl6, { p: [-0.08 + i * 0.07, 0.83, -0.3], s: [0.025, 0.14, 0.025], color: [0xc03020, 0x403010, 0xe8e0d0][i], bright: 0.9, ...gl });
+    }),
+    bin: mk((b) => { // green wheelie bin
+      b.add(rbox(0.5, 0.9, 0.5, 0.05, 1), { p: [0, 0.455, 0], color: 0x1f7a38, bright: 0.55, uv: F.plastic });
+      b.add(rbox(0.54, 0.07, 0.54, 0.03, 1), { p: [0, 0.935, 0], color: 0x18602c, bright: 0.5 });
+    }),
+  };
+}
+
+function addStall(b, people, glowV, glowH, x, z, R, F, phys) {
+  const y0 = Math.abs(x) > STREET.halfRoad ? PAVE_Y : 0; // stalls parked in the kerb lane stand on the road
+  phys.obstacles.push({ shape: 'box', x, z: z - 0.04, hx: 0.98, hy: 0.92, hz: 0.56 }, { shape: 'cyl', x: x + 1.25, z: z - 0.1, r: 0.18, hh: 0.5 }, { shape: 'box', x: x + 0.9, z: z + 0.75, hx: 0.31, hy: 0.33, hz: 0.21 });
   const canopy = pick(R, [0xd0202a, 0x1f5fd0, 0xe8b020, 0x1f8a48, 0xe85a9a]);
   const STEEL = 0x9aa2aa, gl = { uv: F.gloss };
   // cart: rounded steel body on bicycle wheels, push handle, shelf
@@ -659,28 +695,21 @@ function addStall(b, people, glowV, glowH, x, z, R, F) {
   b.add(rbox(0.62, 0.07, 0.42, 0.03, 1), { p: [x + 0.9, 0.61, z + 0.75], color: 0xf0f0f0, bright: 0.75, ...gl });
   // folding steel tables + plastic stools, bowls, condiment caddy, tissue box
   for (const [tx, tz] of [[x - 0.15, z - 2.3], [x + 0.1, z - 3.9]]) {
-    b.add(G.box, { p: [tx, 0.9, tz], s: [0.86, 0.035, 0.86], uv: F.steel, bright: 0.95 });
-    for (const lx of [-0.36, 0.36]) for (const lz of [-0.36, 0.36]) b.add(G.box, { p: [tx + lx, 0.52, tz + lz], s: [0.03, 0.74, 0.03], color: 0x70767c, bright: 0.8 });
-    for (let i = 0; i < 2; i++) {
-      const bx = tx - 0.2 + i * 0.4, bz = tz + (i ? 0.15 : -0.12);
-      b.add(lathe([[0.001, 0], [0.06, 0.01], [0.11, 0.07], [0.105, 0.07], [0.001, 0.03]], 8), { p: [bx, 0.92, bz], color: 0xf0f4f8, bright: 0.95, ...gl });
-    }
-    b.add(rbox(0.16, 0.1, 0.1, 0.02, 1), { p: [tx + 0.05, 0.97, tz + 0.28], color: 0xff8ab8, bright: 0.9 });
-    for (let i = 0; i < 3; i++) b.add(G.cyl6, { p: [tx - 0.08 + i * 0.07, 0.99, tz - 0.3], s: [0.025, 0.14, 0.025], color: [0xc03020, 0x403010, 0xe8e0d0][i], bright: 0.9, ...gl });
+    phys.props.push({ type: 'table', x: tx, y: y0, z: tz });
     const stools = [[-0.66, 0], [0.66, 0], [0, 0.68], [0, -0.68]];
     stools.forEach(([sx, sz], i) => {
-      b.add(stoolGeo, { p: [tx + sx, 0.16, tz + sz], color: (i + (tz > z - 3 ? 0 : 1)) % 2 ? 0xd0202a : 0x2060d0, bright: 0.78, uv: F.plastic });
-      if (R() < 0.6) addPerson(people, tx + sx, tz + sz, Math.atan2(sx, sz), R, { sit: true, y: 0.16 + 0.0, anim: [tx + sx, tz + sz, R() * 6.28, 0] });
+      phys.props.push({ type: 'stool', x: tx + sx, y: y0, z: tz + sz, color: (i + (tz > z - 3 ? 0 : 1)) % 2 ? 0xd0202a : 0x2060d0 });
+      if (R() < 0.6) addPerson(people, tx + sx, tz + sz, Math.atan2(sx, sz), R, { sit: true, y: y0, anim: [tx + sx, tz + sz, R() * 6.28, 0] });
     });
   }
   addPerson(people, x + 0.1, z - 0.8, Math.PI, R, { apron: true, pose: 'down', hat: R() < 0.6 ? 'cap' : null, hatColor: 0xf0f0f0, legs: 'long', anim: [x + 0.1, z - 0.8, R() * 6.28, 0] }); // vendor behind the cart
 }
 
-function buildStreetLife(b, people, walkers, glowV, glowH, R, F) {
+function buildStreetLife(b, people, walkers, glowV, glowH, R, F, phys) {
   people.spots = []; // where the standing pedestrians are (debug close-ups)
   // night-market stalls: on the pavements and parked in the kerb lane
   for (const [x, z] of [[-8.6, -14], [8.5, -38], [6.2, -74], [-8.6, -100], [8.5, -122], [-6.3, -158], [8.5, -176], [-8.6, -44]]) {
-    addStall(b, people, glowV, glowH, x, z, R, F);
+    addStall(b, people, glowV, glowH, x, z, R, F, phys);
   }
   // pedestrians: half stand about (sway), half stroll along the pavements
   for (let i = 0; i < 64; i++) {
@@ -702,6 +731,7 @@ function buildStreetLife(b, people, walkers, glowV, glowH, R, F) {
   for (let i = 0; i < 16; i++) {
     const side = i % 2 ? 1 : -1, z = 6 - i * 12.5 - R() * 5, x = side * 7.45;
     if (i % 4 === 0) { // parked scooters in a row
+      phys.obstacles.push({ shape: 'box', x, z: z - 0.75, hx: 0.42, hy: 0.62, hz: 1.2 });
       for (let k = 0; k < 3; k++) {
         const bz = z - k * 0.75, col = pick(R, [0xc01820, 0x1840a0, 0x202024, 0xe8e8e8]);
         const c0 = Math.cos(0.35 * side), s0 = Math.sin(0.35 * side);
@@ -712,13 +742,14 @@ function buildStreetLife(b, people, walkers, glowV, glowH, R, F) {
         b.add(G.box, { p: [x - s0 * 0.42, 1.2, bz - c0 * 0.42], r: [0, 0.35 * side, 0], s: [0.6, 0.03, 0.03], color: 0x30303a });
       }
     } else if (i % 4 === 1) { // green wheelie bin + bags
-      b.add(rbox(0.5, 0.9, 0.5, 0.05, 1), { p: [side * 7.8, 0.62, z], color: 0x1f7a38, bright: 0.55, uv: F.plastic });
-      b.add(rbox(0.54, 0.07, 0.54, 0.03, 1), { p: [side * 7.8, 1.1, z], color: 0x18602c, bright: 0.5 });
+      phys.props.push({ type: 'bin', x: side * 7.8, y: PAVE_Y, z });
       b.add(G.sph, { p: [side * 7.8, 0.4, z + 0.55], s: [0.26, 0.24, 0.26], color: 0x101014, bright: 0.9, uv: F.gloss });
     } else if (i % 4 === 2) { // big ceramic plant pot
+      phys.obstacles.push({ shape: 'cyl', x: side * 7.9, z, r: 0.34, hh: 0.4 });
       b.add(lathe([[0.2, 0], [0.3, 0.3], [0.34, 0.5], [0.3, 0.56], [0.001, 0.5]], 10), { p: [side * 7.9, 0.16, z], color: 0x3a5a8a, bright: 0.6, uv: F.gloss });
       for (let k = 0; k < 4; k++) b.add(G.sph, { p: [side * 7.9 + (R() - 0.5) * 0.3, 0.95 + R() * 0.5, z + (R() - 0.5) * 0.3], s: [0.3, 0.34, 0.3], color: pick(R, [0x1f6a38, 0x2a8a48, 0x245a30]), bright: 0.45 });
     } else { // fire hydrant / bollards
+      phys.obstacles.push({ shape: 'cyl', x: side * 7.4, z, r: 0.13, hh: 0.4 }, { shape: 'cyl', x: side * 7.4, z: z - 1.4, r: 0.08, hh: 0.45 }, { shape: 'cyl', x: side * 7.4, z: z - 2.8, r: 0.08, hh: 0.45 });
       b.add(lathe([[0.12, 0], [0.1, 0.1], [0.09, 0.5], [0.11, 0.52], [0.08, 0.62], [0.001, 0.66]], 8), { p: [side * 7.4, 0.16, z], color: 0xc8201c, bright: 0.6, uv: F.gloss });
       for (const k of [1, 2]) b.add(G.cyl, { p: [side * 7.4, 0.5, z - k * 1.4], s: [0.07, 0.7, 0.07], color: k % 2 ? 0xe8e4dc : 0xd81f2a, bright: 0.5 });
     }

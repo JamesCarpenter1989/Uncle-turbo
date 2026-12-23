@@ -15,6 +15,7 @@ nothing to attribute.)
 | What | Used for | Licence |
 | --- | --- | --- |
 | [three.js](https://github.com/mrdoob/three.js) 0.170.0 | rendering | MIT |
+| [Rapier](https://github.com/dimforge/rapier.js) 0.14.0 (`@dimforge/rapier3d-compat`) | physics (stage 1) | Apache-2.0 |
 | [Kanit](https://fonts.google.com/specimen/Kanit) | Thai / Latin sign and HUD text | SIL Open Font License 1.1 |
 | [Noto Sans TC](https://fonts.google.com/noto/specimen/Noto+Sans+TC) | Chinese sign text | SIL Open Font License 1.1 |
 | [Bungee](https://fonts.google.com/specimen/Bungee) | title lettering | SIL Open Font License 1.1 |

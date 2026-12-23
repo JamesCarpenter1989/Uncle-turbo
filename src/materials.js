@@ -60,14 +60,18 @@ export function buildMaterials(tex) {
   // Pedestrians: unlit like the rest of the Low-tier city, but animated in the
   // vertex shader from the `anim` attribute [pivotX, pivotZ, phase, walkSpeed].
   M.uTime = { value: 0 };
+  // stage 1: where the tuk-tuk is [x, z, vx, vz]. Pedestrians hop out of its way (no collisions, no gore: comedy only).
+  M.uPlayer = { value: new THREE.Vector4(0, 9999, 0, 0) };
   M.people = new THREE.MeshBasicMaterial({ map: tex.people.texture, vertexColors: true });
   M.people.onBeforeCompile = (shader) => {
     shader.uniforms.uTime = M.uTime;
+    shader.uniforms.uPlayer = M.uPlayer;
     shader.vertexShader = shader.vertexShader
       .replace('#include <common>', `#include <common>
 attribute vec4 anim;
 attribute vec4 rig;
 uniform float uTime;
+uniform vec4 uPlayer;
 vec2 utRot(vec2 p, float a) { float c = cos(a), s = sin(a); return vec2(p.x * c - p.y * s, p.x * s + p.y * c); }`)
       .replace('#include <begin_vertex>', `#include <begin_vertex>
   {
@@ -109,6 +113,20 @@ vec2 utRot(vec2 p, float a) { float c = cos(a), s = sin(a); return vec2(p.x * c 
       float zz = anim.y - anim.w * uTime; // strolling along the pavement, wrapping round the block
       transformed.z += (mod(zz + 205.0, 222.0) - 205.0) - anim.y;
     }
+    {                                    // the tuk-tuk is coming: jump clear (sideways, with a little hop), then wander back
+      vec2 me = vec2(anim.x, abs(anim.w) < 0.01 ? anim.y : mod(anim.y - anim.w * uTime + 205.0, 222.0) - 205.0);
+      float fast = clamp(length(uPlayer.zw) / 8.0, 0.0, 1.0);
+      vec2 d = me - (uPlayer.xy + uPlayer.zw * 0.28);   // from where the tuk-tuk will be in a moment
+      float dist = length(d);
+      float reach = 1.5 + 1.3 * fast;
+      float c = 1.0 - smoothstep(reach * 0.45, reach, dist);
+      if (c > 0.0) {
+        vec2 dir = dist > 0.05 ? d / dist : vec2(anim.x >= 0.0 ? 1.0 : -1.0, 0.0);
+        dir = normalize(dir + vec2((anim.x >= 0.0 ? 1.0 : -1.0) * 0.35, 0.0)); // prefer the shop side
+        transformed.xz += dir * c * (1.2 + 0.7 * fast);
+        transformed.y += sin(c * 3.14159) * (0.1 + 0.3 * fast) + c * 0.05 * fast;
+      }
+    }
     // street lighting: warm shop light from the facade side, neon from the road side, sodium from above
     float sx = anim.x >= 0.0 ? 1.0 : -1.0;
     vec3 lit = vec3(0.42, 0.38, 0.56) * (0.8 + 0.2 * nrm.y)
@@ -118,7 +136,7 @@ vec2 utRot(vec2 p, float a) { float c = cos(a), s = sin(a); return vec2(p.x * c 
     vColor.rgb *= lit;
   }`);
   };
-  M.people.customProgramCacheKey = () => 'people2';
+  M.people.customProgramCacheKey = () => 'people3';
   M.road = new THREE.MeshBasicMaterial({ map: tex.asphalt.albedo, color: 0x8c86b4 }); // Low tier road
   // Road paint sits a hair above the asphalt; polygonOffset stops z-fighting far away.
   M.paintLines = new THREE.MeshBasicMaterial({

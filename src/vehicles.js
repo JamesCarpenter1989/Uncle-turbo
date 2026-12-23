@@ -340,7 +340,10 @@ export function buildTraffic(scene, tex, M) {
     group.add(body, glow);
     if (m.glass) { const glass = new THREE.Mesh(m.glass, M.vehGlass); glass.name = 'glass'; glass.renderOrder = 1; group.add(glass); }
     group.position.set(x, 0, z); scene.add(group);
-    const v = { group, speed, odo: 0 };
+    m.geometry.computeBoundingBox();
+    const bb = m.geometry.boundingBox;
+    // cruise = the speed it wants to do; speed = what it is doing now; box = its size for physics.js
+    const v = { group, speed, cruise: speed, odo: 0, box: { min: bb.min.toArray(), max: bb.max.toArray() } };
     for (const w of m.wheels) slots.push({ v, ...w });
     list.push(v);
     return group;
@@ -363,7 +366,7 @@ export function buildTraffic(scene, tex, M) {
     banner: 'rivalBanner', plate: 'plateTaxi', stripes: 'rivalStripes', lettering: 'rivalLettering', driver: 0xe8c020,
   });
   rival.position.set(L[1] - 0.3, 0, -20); scene.add(rival);
-  list.push({ group: rival, speed: 11.5, odo: 0, tuk: true });
+  list.push({ group: rival, speed: 11.5, cruise: 11.5, odo: 0, tuk: true, box: { min: [-0.72, 0, -1.65], max: [0.72, 2.05, 1.6] } });
 
   wheelMesh.count = slots.length;
   const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), e = new THREE.Euler(), p = new THREE.Vector3(), sc = new THREE.Vector3();
@@ -380,10 +383,22 @@ export function buildTraffic(scene, tex, M) {
 
   return {
     list, wheelMesh,
-    /** Stage-0 traffic "AI": roll forward, wrap from beyond the gate to behind the start. */
-    update(dt) {
+    /**
+     * Stage-0 traffic "AI": roll forward, wrap from beyond the gate to behind the start.
+     * Stage 1 adds one manner: brake for the tuk-tuk if it is in the way just ahead (`player` = { x, z, speed along
+     * the street in m/s }), so traffic shoves it but does not bulldoze it the length of the street. Stage 3 replaces this.
+     */
+    update(dt, player) {
       for (const v of list) {
-        if (!v.speed) continue;
+        if (!v.cruise) continue;
+        let want = v.cruise;
+        if (player) {
+          const gap = (v.group.position.z + v.box.min[2]) - (player.z + 1.6); // road between its nose and the tuk-tuk's tail
+          const side = Math.abs(player.x - v.group.position.x) - (v.box.max[0] - v.box.min[0]) / 2 - 0.75;
+          if (side < 0.25 && gap > -3.5 && gap < 3 + v.speed * 0.9) want = Math.min(want, Math.max(0, Math.max(0, player.speed) + (gap - 1.5) * 1.2));
+        }
+        v.speed += Math.max(-9 * dt, Math.min(3 * dt, want - v.speed));
+        if (v.speed <= 0) { v.speed = 0; continue; }
         v.group.position.z -= v.speed * dt;
         v.odo += v.speed * dt;
         if (v.group.position.z < -232) v.group.position.z += 256;

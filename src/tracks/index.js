@@ -5,8 +5,8 @@ export const TRACKS = [
     tagline: 'Chinatown Gate → Saphan Han · gold shops, dragons, the Soi Texas shortcut' },
   { n: 2, id: 'sukhumvit', key: 'sukhumvit-v1', playable: true, css: '#19e3ff', name: 'SKYTRAIN SPRINT', place: 'SUKHUMVIT', thai: 'ถนนสุขุมวิท',
     tagline: 'Nana → Asok · slalom the BTS pillars, oncoming traffic, the neon soi' },
-  { n: 3, id: 'khaosan', key: 'khaosan-v1', playable: false, css: '#ff2e88', name: 'MONUMENT LOOP', place: 'KHAO SAN', thai: 'ข้าวสาร',
-    tagline: 'Laps round Democracy Monument and the backpacker strip' },
+  { n: 3, id: 'khaosan', key: 'khaosan-v1', playable: true, css: '#ff2e88', name: 'MONUMENT LOOP', place: 'KHAO SAN', thai: 'ข้าวสาร',
+    tagline: '3 laps · Democracy Monument roundabout, the Khao San strip, the temple soi' },
   { n: 4, id: 'rama8', key: 'rama8-v1', playable: false, css: '#ffa23a', name: 'GOLDEN BRIDGE', place: 'RAMA VIII', thai: 'สะพานพระราม ๘',
     tagline: 'Over the river on the golden cable-stayed bridge' },
   { n: 5, id: 'victory', key: 'victory-v1', playable: false, css: '#3dff8a', name: 'VICTORY CIRCLE', place: 'VICTORY MONUMENT', thai: 'อนุสาวรีย์ชัยฯ',
@@ -17,6 +17,10 @@ export const TRACKS = [
 export async function loadTrackDef(id) {
   if (id === 'sukhumvit') {
     const [d, m] = await Promise.all([import('./sukhumvit.js'), import('../districts/sukhumvit.js')]);
+    return { desc: d.default, district: m.createDistrict };
+  }
+  if (id === 'khaosan') {
+    const [d, m] = await Promise.all([import('./khaosan.js'), import('../districts/khaosan.js')]);
     return { desc: d.default, district: m.createDistrict };
   }
   return { desc: (await import('./yaowarat.js')).default, district: null };

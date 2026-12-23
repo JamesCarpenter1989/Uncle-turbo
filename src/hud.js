@@ -28,7 +28,7 @@ export function createHud({ settings }) {
   let cps = [], lines = [], fin = { x: 0, z: 0 }, tags = [], desc = null, extraEls = [];
   const el = {};
   for (const id of ['timer', 'best', 'bestFree', 'pos', 'progFill', 'progDot', 'prog', 'score', 'combo', 'comboBar', 'comboFill', 'pops', 'stunt', 'kmh', 'speedFill', 'yabaFill', 'yabaLbl', 'pips', 'btnYaba', 'yabaN',
-    'fxBoost', 'fxDown', 'tags', 'gridCard', 'gridRow', 'finOrder', 'finTitle', 'finish', 'finTime', 'finScore', 'finBest', 'finBestScore', 'finBreak', 'pause', 'map', 'hint', 'records', 'trackName', 'lap', 'lapCell']) el[id] = $(id);
+    'fxBoost', 'fxDown', 'tags', 'gridCard', 'gridRow', 'finOrder', 'finTitle', 'finish', 'finTime', 'finScore', 'finBest', 'finBestScore', 'finBreak', 'pause', 'map', 'hint', 'records', 'trackName', 'lap', 'lapCell', 'lapBanner', 'finLaps']) el[id] = $(id);
   const body = document.body;
   const pips = [...el.pips.children];
   /** A new track (and the traffic, pills, score and rivals that go with it): the progress bar, the minimap, the name tags. */
@@ -134,7 +134,7 @@ export function createHud({ settings }) {
       for (const d of live) d.remove(); live.length = 0;
       scoreShown = 0; shown.score = -1; shown.cp = -1; shown.t = ''; shown.p = -1; shown.pos = ''; el.pos.textContent = '—';
       for (const t of tags) { t.on = false; t.line = null; t.d.classList.remove('on', 'say'); }
-      el.gridCard.classList.remove('show', 'dim');
+      el.gridCard.classList.remove('show', 'dim'); el.lapBanner.classList.remove('show');
       for (const c of cps) c.classList.remove('done');
       el.stunt.classList.remove('show'); shown.stunt = '';
       el.hint.textContent = settings.steer === 'halves' ? '◀ HOLD LEFT  ·  HOLD RIGHT ▶' : '◀ ▶ STEER · slide up to DRIFT · tap YABA to boost';
@@ -160,6 +160,13 @@ export function createHud({ settings }) {
       else if (e.type === 'boostEnd') push('down', 'ยาหมด…', e.len > 3.2 ? 'BIG COMEDOWN' : 'COMEDOWN', 0, 1);
       else if (e.type === 'pos') push(e.d > 0 ? 'posup' : 'posdown', (e.d > 0 ? '+' : '−') + Math.abs(e.d) + (e.d > 0 ? ' แซง!' : ' โดนแซง!'), (e.d > 0 ? 'OVERTAKE' : 'OVERTAKEN') + ' · ' + ORDINAL[e.pos - 1], 0, 1);
       else if (e.type === 'text') push(e.cls || '', e.th || '', e.en || '', e.pts || 0, e.mult || 1);
+    },
+    /** Lap races (stage 6b): over the line. The lap just done and its time; FINAL LAP when the last one starts. */
+    lap(n, laps, t, rec, done) {
+      const b = el.lapBanner, last = n === laps - 1;
+      b.firstChild.textContent = done ? '' : last ? 'รอบสุดท้าย! · FINAL LAP' : 'รอบ ' + (n + 1) + '/' + laps + ' · LAP ' + (n + 1);
+      b.lastChild.textContent = 'LAP ' + n + '  ' + fmtTime(t) + (rec ? '  ·  สถิติรอบ! BEST LAP' : '');
+      b.classList.toggle('final', last && !done); b.classList.remove('show'); void b.offsetWidth; b.classList.add('show');
     },
     /** The starting grid: order = [{ def, you }] from pole to last. Stays up through the countdown (dimmed), goes at the green. */
     grid(order) {
@@ -248,6 +255,7 @@ export function createHud({ settings }) {
       if (d.bestPos) parts.push('BEST FINISH ' + ORDINAL[d.bestPos - 1] + (d.recPos ? ' · NEW!' : ''));
       const tally = [['near', 'NEAR MISS'], ['red', 'REDS RUN'], ['clean', 'CLEAN'], ['drift', 'DRIFTS'], ['twoWheel', 'TWO WHEELS'], ['pill', 'PILLS'], ['ram', 'RAMS']].filter(([k]) => c[k]).map(([k, n]) => n + ' ×' + c[k]);
       el.finBreak.textContent = parts.join('  +  ') + (tally.length ? '   ·   ' + tally.join(' · ') : '') + (d.crashes ? '   ·   CRASHES ×' + d.crashes : '');
+      el.finLaps.textContent = d.laps && d.laps.length > 1 ? 'LAPS · รอบ  ' + d.laps.map((t) => fmtTime(t)).join(' · ') + '\nBEST LAP · รอบดีสุด  ' + fmtTime(d.bestLap) + (d.recLap ? ' · สถิติใหม่! NEW' : '') : '';
       el.finish.classList.add('show'); body.classList.add('over');
     },
     hideFinish() { el.finish.classList.remove('show'); body.classList.remove('over'); },

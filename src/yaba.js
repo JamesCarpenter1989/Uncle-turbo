@@ -44,7 +44,7 @@ export function createYaba(scene, track, traffic, player) {
   const st = traffic && traffic.statics ? traffic.statics.get(main) : null;
   const blocked = (s, lat) => { // a parked vehicle or a stall there?
     if (!st) return false;
-    for (let k = Math.floor((s - 8) / 20); k <= Math.floor((s + 8) / 20); k++) if (st[k]) for (const it of st[k]) if (Math.abs(it.s - s) < Math.max(it.back, it.front) + 1.6 && Math.abs(it.lat - lat) < it.hw + 0.9) return true;
+    for (let k = Math.floor((s - 8) / 20); k <= Math.floor((s + 8) / 20); k++) if (st[k]) for (const it of st[k]) if (!it.closure && Math.abs(it.s - s) < Math.max(it.back, it.front) + 1.6 && Math.abs(it.lat - lat) < it.hw + 0.9) return true;
     return false;
   };
   const pills = spots.map(([path, s, lat, risky, q], i) => {

@@ -96,7 +96,7 @@ export async function buildCity(scene, tex, M, track, onProgress = () => {}, D =
   let fo = null, cur = null;
   const frameAt = (x, z, h) => { fo = { x, z, h, c: Math.cos(h), s: Math.sin(h) }; FM.makeRotationY(-h).setPosition(x, 0, z); setFrame(FM); };
   /** Street space at s along a path. side = -1 / +1: shifted so that side's shop fronts are at x = side * 10 (as on the main road). */
-  const frame = (p, s, side = 0) => { const h = p.at(s, _o).h, [x, z] = p.w(side * (p.wall - 10), s); frameAt(x, z, h); };
+  const frame = (p, s, side = 0) => { const h = p.at(s, _o).h, [x, z] = p.w(side * (p.wallAt(s) - 10), s); frameAt(x, z, h); };
   const world = () => { fo = null; setFrame(null); };
   const toW = (lx, lz) => [fo.x + lx * fo.c - lz * fo.s, fo.z + lx * fo.s + lz * fo.c];
   // physics + people, given in the current frame
@@ -170,6 +170,9 @@ export async function buildCity(scene, tex, M, track, onProgress = () => {}, D =
     B: { city, detail, shop: shopB, props, signs, glow, glowRoad, lines, towers, mk }, F, S, SD, GL, PAVE_Y, FLAT, HALF_PI,
     kits, makeKit, placeKit, shopKits, stallKits, poleKits, addStall, addTable, stoolGeo, extra: {},
   };
+  const noGround = D && D.noGround ? (p, side, s) => D.noGround(ctx, p, side, s) : null; // (a district may lay a stretch of pavement itself)
+  // a lap track (stage 6b): the route has no ends. Things laid out "from the start to the finish" go once round it instead.
+  const LOOP = !!main.closed, S_END = LOOP ? track.sStart + main.len : MK.finish;
   if (D && D.begin) D.begin(ctx);
 
   // ===========================================================================
@@ -178,43 +181,45 @@ export async function buildCity(scene, tex, M, track, onProgress = () => {}, D =
   const sidesOf = (p) => (p.kind === 'ring' ? [1] : [-1, 1]);
   const groundwork = (p, c) => (R) => {
     world();
-    const e = p.halfRoad, wl = p.wall, len = c.s1 - c.s0;
+    const SW = p.sidewalk, len = c.s1 - c.s0, eAt = (s) => p.halfAt(s); // (stage 6b: the kerb is where the road's width puts it, metre by metre)
+    let e = p.halfRoad, wl = p.wall;
     for (const side of sidesOf(p)) {
       // pavement slabs (~4 m)
       const fine = p.kind === 'ring' ? 0.4 : 1, n = Math.ceil(len / (4 * fine)), ds = len / n;
       for (let i = 0; i < n; i++) {
         const a = c.s0 + i * ds, b = a + ds, m = (a + b) / 2;
-        if (other(p, side * (e + (wl - e) / 2), m, { road: true, above: p.prio })) continue;
-        const P = (lat, s, y) => { const [x, z] = p.w(side * lat, s); return [x, y, z]; };
-        quad(city, [P(e + 0.12, a, 0.16), P(e + 0.12, b, 0.16), P(wl + 0.12, b, 0.16), P(wl + 0.12, a, 0.16)], { uv: F.pave, bright: 0.62, shade: 0.2 });
+        if (other(p, side * (eAt(m) + SW / 2), m, { road: true, above: p.prio }) || (noGround && noGround(p, side, m))) continue;
+        const P = (lat, s, y) => { const [x, z] = p.w(side * (lat + eAt(s)), s); return [x, y, z]; };
+        quad(city, [P(0.12, a, 0.16), P(0.12, b, 0.16), P(SW + 0.12, b, 0.16), P(SW + 0.12, a, 0.16)], { uv: F.pave, bright: 0.62, shade: 0.2 });
       }
       // the collider under them: one wedge-fronted slab per ~8 m (the kerb is a bump the wheels can climb)
       const nh = Math.ceil(len / (8 * fine)), dh = len / nh;
       for (let i = 0; i < nh; i++) {
         const a = c.s0 + i * dh, b = a + dh;
-        const P = (lat, s, y) => { const [x, z] = p.w(side * lat, s); return [x, y, z]; };
-        const skipA = other(p, side * (e + (wl - e) / 2), a + dh * 0.25, { road: true, above: p.prio }), skipB = other(p, side * (e + (wl - e) / 2), b - dh * 0.25, { road: true, above: p.prio });
+        const P = (lat, s, y) => { const [x, z] = p.w(side * (lat + eAt(s)), s); return [x, y, z]; };
+        const skipA = other(p, side * (eAt(a) + SW / 2), a + dh * 0.25, { road: true, above: p.prio }), skipB = other(p, side * (eAt(b) + SW / 2), b - dh * 0.25, { road: true, above: p.prio });
         if (skipA && skipB) continue;
         const a2 = skipA ? (a + b) / 2 : a, b2 = skipB ? (a + b) / 2 : b;
         const pts = [];
-        for (const s of [a2 - 0.05, (a2 + b2) / 2, b2 + 0.05]) pts.push(...P(e - 0.2, s, 0), ...P(e + 0.03, s, PAVE_Y), ...P(wl + 0.6, s, PAVE_Y), ...P(wl + 0.6, s, -0.6), ...P(e - 0.2, s, -0.6));
+        for (const s of [a2 - 0.05, (a2 + b2) / 2, b2 + 0.05]) pts.push(...P(-0.2, s, 0), ...P(0.03, s, PAVE_Y), ...P(SW + 0.6, s, PAVE_Y), ...P(SW + 0.6, s, -0.6), ...P(-0.2, s, -0.6));
         c.statics.push({ shape: 'hull', pts, ground: true });
       }
       // worn red / white kerb stones (1.5 m)
       const nk = Math.ceil(len / (1.5 * fine)), dk = len / nk, k0 = Math.round(c.s0 / (1.5 * fine));
       for (let i = 0; i < nk; i++) {
         const a = c.s0 + i * dk, b = a + dk;
-        if (other(p, side * (e + 0.3), (a + b) / 2, { road: true, above: p.prio })) continue;
+        if (other(p, side * (eAt((a + b) / 2) + 0.3), (a + b) / 2, { road: true, above: p.prio })) continue;
         const red = (k0 + i) % 2, wear = 0.8 + R() * 0.3, o = { color: red ? 0xd81f2a : 0xe8e4dc, bright: (red ? 0.6 : 0.4) * wear, shade: 0.3, uv: F.gloss };
-        const P = (lat, s, y) => { const [x, z] = p.w(side * lat, s); return [x, y, z]; };
-        quad(city, [P(e - 0.13, a, 0.19), P(e - 0.13, b, 0.19), P(e + 0.13, b, 0.19), P(e + 0.13, a, 0.19)], o);
+        const P = (lat, s, y) => { const [x, z] = p.w(side * (lat + eAt(s)), s); return [x, y, z]; };
+        quad(city, [P(-0.13, a, 0.19), P(-0.13, b, 0.19), P(0.13, b, 0.19), P(0.13, a, 0.19)], o);
         const hh = p.at((a + b) / 2, _o).h;
-        quad(city, [P(e - 0.13, a, 0), P(e - 0.13, b, 0), P(e - 0.13, b, 0.19), P(e - 0.13, a, 0.19)], o, [-side * Math.cos(hh), -side * Math.sin(hh)]);
+        quad(city, [P(-0.13, a, 0), P(-0.13, b, 0), P(-0.13, b, 0.19), P(-0.13, a, 0.19)], o, [-side * Math.cos(hh), -side * Math.sin(hh)]);
       }
       // the shop fronts: one smooth wall of short boxes (low friction, so a glancing hit slides along). Open where another road comes in.
       const nw = Math.ceil(len / (6 * fine)), dw = len / nw, K = 12;
       for (let i = 0; i < nw; i++) {
         const a = c.s0 + i * dw;
+        wl = p.wallAt(a + dw / 2);
         // trimmed to the part that is not across another road's mouth (sampled every ~0.5 m)
         for (let k = 0, run = -1; k <= K + 1; k++) {
           const shut = k <= K && !other(p, side * (wl + 0.15), a + (dw * k) / K);
@@ -228,6 +233,7 @@ export async function buildCity(scene, tex, M, track, onProgress = () => {}, D =
       }
     }
     // dead ends: a wall across the road (the buildings that close the street stand on it)
+    e = p.halfAt((c.s0 + c.s1) / 2); wl = e + SW;
     for (const [cap, s] of [[p.capStart, -1.2], [p.capEnd, p.len + 1.2]]) {
       if (!cap || chunkAt(p, s) !== c) continue;
       const [x, z] = p.w(0, s);
@@ -267,25 +273,26 @@ export async function buildCity(scene, tex, M, track, onProgress = () => {}, D =
     frame(p, (c.s0 + c.s1) / 2); glowH(0, 0, e * 2.1, len * 1.2, 0x8a2a90, 0.14, 'dot'); // sky glow on wet asphalt
   };
   // zebra crossings on the main road: before every junction
-  const zebras = track.zebras, ZE = main.halfRoad - 1, twoWay = !!track.opp;
+  const zebras = track.zebras, twoWay = !!track.opp;
   for (const zs of zebras) job(main, zs, (R) => {
+    const HR = main.halfAt(zs), ZE = HR - 1;
     frame(main, zs);
     for (let x = -ZE; x <= ZE + 0.01; x += 1) lines.add(G.plane, { p: [x, 0.012, 0], r: FLAT, s: [0.5, 3.6, 1], color: 0xffffff, bright: 0.32 + R() * 0.1 });
     if (twoWay) lines.add(G.plane, { p: [-ZE / 2 - 0.5, 0.012, 3.2], r: FLAT, s: [ZE, 0.4, 1], color: 0xffffff, bright: 0.32 }); // (each side has its own stop line)
     else lines.add(G.plane, { p: [0, 0.012, 3.2], r: FLAT, s: [ZE * 2 + 1, 0.4, 1], color: 0xffffff, bright: 0.32 });
-    for (const [x, dz] of [[-main.halfRoad - 0.6, 0.4], [main.halfRoad + 0.7, 0.2]]) C.person('stand', x + Math.sign(x) * 0.9, dz, R, 0, x < 0 ? Math.PI : 0);
+    for (const [x, dz] of [[-HR - 0.6, 0.4], [HR + 0.7, 0.2]]) C.person('stand', x + Math.sign(x) * 0.9, dz, R, 0, x < 0 ? Math.PI : 0);
   });
   // lane arrows, and the chequered start / finish lines
-  for (let s = track.sStart + 40; s < MK.finish - 30; s += 84) {
-    if (junction(main, 0, s, 8) || zebras.some((zs) => Math.abs(s - zs) < 8)) continue;
-    job(main, s, () => { frame(main, s); for (const x of main.lanes) signs.add(G.plane, { p: [x, 0.014, 0], r: FLAT, s: [0.9, 3.2, 1], uv: SD.arrow, bright: 0.34 }); });
+  for (let s = track.sStart + 40; s < S_END - 30; s += 84) {
+    if (junction(main, 0, s, 8) || zebras.some((zs) => Math.abs(main.wrapS(s) - zs) < 8) || (D && D.noArrows && D.noArrows(ctx, main.wrapS(s)))) continue;
+    job(main, s, () => { frame(main, s); for (const x of main.lanes) if (!main.hr || Math.abs(x) < main.halfAt(s) - 0.8) signs.add(G.plane, { p: [x, 0.014, 0], r: FLAT, s: [0.9, 3.2, 1], uv: SD.arrow, bright: 0.34 }); });
   }
   const CQ = Math.round((main.halfRoad * 2 - 1) / 0.5);
   const chequer = (s) => job(main, s, () => {
     frame(main, s);
     for (let i = 0; i < CQ; i++) for (let j = 0; j < 3; j++) if ((i + j) % 2 === 0) lines.add(G.plane, { p: [-(main.halfRoad - 0.5) + i * 0.5 + 0.25, 0.012, j * 0.5 - 0.5], r: FLAT, s: [0.5, 0.5, 1], color: 0xffffff, bright: 0.42 });
   });
-  chequer(track.sStart - 2.6); chequer(MK.finish);
+  chequer(track.sStart - 2.6); if (!LOOP) chequer(MK.finish);
 
   for (const c of chunks) c.jobs.push({ fn: groundwork(c.path, c), seed: 5000 + c.id * 31 });
 
@@ -319,16 +326,16 @@ export async function buildCity(scene, tex, M, track, onProgress = () => {}, D =
   let lotCount = 0;
   /** Try to fit a lot whose front runs from s0 to s1 on `side` of p. Returns the lot (deepest that fits) or null. */
   const fitLot = (p, side, s0, s1, grp, depths = [10, 6.5, 3.5, 1.4, 0.6]) => {
-    const A = p.w(side * p.wall, s0), B = p.w(side * p.wall, s1);
+    const A = p.w(side * p.wallAt(s0), s0), B = p.w(side * p.wallAt(s1), s1), sm = (s0 + s1) / 2;
     const w = Math.hypot(B[0] - A[0], B[1] - A[1]); if (w < 1.2) return null;
     const H = Math.atan2(B[0] - A[0], -(B[1] - A[1])), c = Math.cos(H), sn = Math.sin(H), mx = (A[0] + B[0]) / 2, mz = (A[1] + B[1]) / 2;
-    const hit = (ld, lz) => track.inCorridor(mx + side * ld * c - lz * sn, mz + side * ld * sn + lz * c, { except: p, margin: 0.25 });
+    const hit = (ld, lz) => { const x = mx + side * ld * c - lz * sn, z = mz + side * ld * sn + lz * c; return track.inCorridor(x, z, { except: p, margin: 0.25 }) || (p.closed && !p.circle && track.selfCorridor(p, x, z, sm, 45, 0.25)); }; // (a loop comes back past itself)
     for (const lz of [-w * 0.46, 0, w * 0.46]) if (hit(0.3, lz)) return null;
     for (const depth of depths) {
       let bad = false;
       for (const ld of [depth * 0.5, depth - 0.15]) for (const lz of [-w * 0.46, 0, w * 0.46]) bad = bad || !!hit(ld, lz);
-      const rect = { cx: mx + side * (depth / 2 + 0.05) * c, cz: mz + side * (depth / 2 + 0.05) * sn, c, s: sn, hd: depth / 2, hw: w / 2 - 0.06, grp };
-      if (!bad) for (const o of lotsReg) if (o.grp !== grp && Math.abs(o.cx - rect.cx) + Math.abs(o.cz - rect.cz) < 60 && rectsOverlap(o, rect)) { bad = true; break; }
+      const rect = { cx: mx + side * (depth / 2 + 0.05) * c, cz: mz + side * (depth / 2 + 0.05) * sn, c, s: sn, hd: depth / 2, hw: w / 2 - 0.06, grp, sm };
+      if (!bad) for (const o of lotsReg) if ((o.grp !== grp || (LOOP && p === main && Math.abs(o.sm - sm) > 14)) && Math.abs(o.cx - rect.cx) + Math.abs(o.cz - rect.cz) < 60 && rectsOverlap(o, rect)) { bad = true; break; }
       if (!bad) return { p, side, s0, s1, w, depth, H, ox: mx - side * 10 * c, oz: mz - side * 10 * sn, rect };
     }
     return null;
@@ -337,8 +344,9 @@ export async function buildCity(scene, tex, M, track, onProgress = () => {}, D =
     const R = rng(900 + p.index * 17 + (side > 0 ? 5 : 0)), grp = p.index * 2 + (side > 0 ? 1 : 0), spans = [];
     lotSpans.set(grp, spans);
     let s = 0, prevLot = null;
-    const stretch = (s) => Math.max(0.3, 1 - side * p.curv(s) * p.wall); // how much longer / shorter the shop line is than the centre line
+    const stretch = (s) => Math.max(0.3, 1 - side * p.curv(s) * p.wallAt(s)); // how much longer / shorter the shop line is than the centre line
     while (s < p.len - 0.5) {
+      if (D && D.lotMask) { const m = D.lotMask(ctx, p, side, s); if (m > 0) { s += m; prevLot = null; continue; } } // (nothing is built here: a median, a square, a temple's ground)
       const sp = specials.find((q) => q.p === p && q.side === side && !q.done && s >= q.s - 2.5);
       const w = sp ? sp.w : 3.9 + R() * 0.9;
       let ds = Math.min(w / stretch(s + 2), p.len - s);
@@ -357,7 +365,7 @@ export async function buildCity(scene, tex, M, track, onProgress = () => {}, D =
       prevLot = L;
       L.h = 11.5 + R() * 4.5; L.special = sp || null; L.n = lotCount++;
       if (!sp) { L.si = nextShop(R, themeAt(p, s)); if (L.depth >= 3) spans.push([s, s + ds]); }
-      job(p, (L.s0 + L.s1) / 2, sp ? (R2) => buildSpecial(L, R2) : (R2) => buildLot(L, R2));
+      job(p, (L.s0 + L.s1) / 2, sp ? (R2) => buildSpecial(L, R2) : D && D.buildLot ? (R2) => { if (!D.buildLot(ctx, L, R2)) buildLot(L, R2); } : (R2) => buildLot(L, R2));
       s += ds;
     }
   };
@@ -371,7 +379,7 @@ export async function buildCity(scene, tex, M, track, onProgress = () => {}, D =
       const mx = ex + c * lat, mz = ez + sn * lat, H = h - HALF_PI;
       const L = { p, side: 1, w, depth: 10, H, ox: mx - 10 * Math.cos(H), oz: mz - 10 * Math.sin(H), h: 12 + R() * 5, si: nextShop(R, themeAt(p, p.len / 2)), n: lotCount++, cap: true };
       lotsReg.push({ cx: mx + 5 * Math.cos(H), cz: mz + 5 * Math.sin(H), c: Math.cos(H), s: Math.sin(H), hd: 5, hw: w / 2, grp: -1 - p.index });
-      job(p, atEnd ? p.len : 0, (R2) => buildLot(L, R2));
+      job(p, atEnd ? p.len : 0, D && D.buildLot ? (R2) => { if (!D.buildLot(ctx, L, R2)) buildLot(L, R2); } : (R2) => buildLot(L, R2));
     }
     // red and white barriers + a sign: this way is closed
     job(p, atEnd ? p.len : 0, (R2) => {
@@ -599,7 +607,7 @@ export async function buildCity(scene, tex, M, track, onProgress = () => {}, D =
     }
   }
   for (const p of track.paths) { if (p.capStart) capLots(p, false); if (p.capEnd) capLots(p, true); }
-  const hasFront = (p, side, s) => (lotSpans.get(p.index * 2 + (side > 0 ? 1 : 0)) || []).some(([a, b]) => s >= a + 0.3 && s <= b - 0.3);
+  const hasFront = (p, side, s0) => { const s = p.closed && !p.circle ? p.wrapS(s0) : s0; return (lotSpans.get(p.index * 2 + (side > 0 ? 1 : 0)) || []).some(([a, b]) => s >= a + 0.3 && s <= b - 0.3); };
   ctx.hasFront = hasFront; ctx.lotsReg = lotsReg; ctx.fitLot = fitLot; ctx.buildLot = buildLot; ctx.nextShop = nextShop; ctx.gateRoof = gateRoof;
 
   // ===========================================================================
@@ -637,7 +645,7 @@ export async function buildCity(scene, tex, M, track, onProgress = () => {}, D =
     detail.add(G.rod, { ...seg([side * 10, y, z - 1.6], [x + side * w * 0.3, y, z - D], 0.03), color: 0x0a0a0e });
     detail.add(G.box, { p: [side * 9.9, y - h * 0.36 - 0.25, z - D / 2], s: [0.16, 0.3, 0.22], color: 0x3a3a42, bright: 0.6 });
     glowV(x, y, z + 0.14, w * 2.2 + 1.5, h * 1.4 + 1.5, def.glow, 0.1);
-    const mid = side * (10 - p.wall); // the road's centre line in this frame
+    const mid = side * (10 - p.wallAt(s)); // the road's centre line in this frame
     glowH(mid + (x - mid) * 0.8, z + 7, w * 1.5 + 1.8, small ? 12 : 20, def.glow, small ? 0.4 : 0.6);
     if (!small) glowH(mid + (x - mid) * 0.55, z + 12, 1.6, 22, def.glow, 0.3);
   };
@@ -646,7 +654,7 @@ export async function buildCity(scene, tex, M, track, onProgress = () => {}, D =
     for (const side of sidesOf(p)) {
       const k = p.kind === 'ring' ? 1 + p.wall / p.circle.r : 1;
       for (let i = 0, s = 4 + (side > 0 ? 6 : 0); s < p.len - 2; i++, s += (step + R() * 6) / k) {
-        if (!hasFront(p, side, s)) continue;
+        if (!hasFront(p, side, s) || (D && D.noSign && D.noSign(ctx, p, side, s))) continue;
         const ii = i, ss = s;
         job(p, s, (R2) => addSign(p, side, ss, ii, R2, small));
       }
@@ -696,7 +704,7 @@ export async function buildCity(scene, tex, M, track, onProgress = () => {}, D =
     world();
     const lat0 = side * (p.wall - 10) + px, run = (cx, cy, sag, N, wob, rad, radial) => {
       const pts = [];
-      for (let k = 0; k <= N; k++) { const t = k / N, [wx, wz] = p.w(lat0 + cx + (wob ? Math.sin(t * 9 + wob) * 0.04 : 0), s + (s2 - s) * t); pts.push([wx, cy - sag * 4 * t * (1 - t), wz]); }
+      for (let k = 0; k <= N; k++) { const t = k / N, sk = s + (s2 - s) * t, [wx, wz] = p.w((p.hr ? side * (p.wallAt(sk) - 10) + px : lat0) + cx + (wob ? Math.sin(t * 9 + wob) * 0.04 : 0), sk); pts.push([wx, cy - sag * 4 * t * (1 - t), wz]); }
       detail.add(tube(pts, rad, radial, false, 2), { color: 0x040306, shade: 0.15 });
     };
     for (const [cy, cx] of slim ? [[8.75, -0.3], [8.75, 0.3], [7.85, 0.3]] : [[8.75, -0.62], [8.75, -0.3], [8.75, 0.3], [8.75, 0.62], [7.85, -0.62], [7.85, 0.62], [6.95, -0.3], [6.95, 0.3]]) run(cx, cy, 0.3 + R() * 0.7, 4, 0, 0.022, 3);
@@ -707,7 +715,7 @@ export async function buildCity(scene, tex, M, track, onProgress = () => {}, D =
     for (const side of [-1, 1]) {
       const list = [], step = p.kind === 'soi' ? 26 : 20;
       for (let s = 6 + (side > 0 ? step * 0.45 : 0); s < p.len - 3; s += step) {
-        if (junction(p, side * (p.halfRoad + 0.5), s, 1.2) || !hasFront(p, side, s)) continue;
+        if (junction(p, side * (p.halfAt(s) + 0.5), s, 1.2) || !hasFront(p, side, s) || (D && D.noPole && D.noPole(ctx, p, side, s))) continue;
         list.push(s);
       }
       list.forEach((s, i) => { const nx = list[i + 1], s2 = nx !== undefined && nx - s < 64 ? nx : null; job(p, s, (R) => addPole(p, side, s, s2, i, R)); });
@@ -746,7 +754,7 @@ export async function buildCity(scene, tex, M, track, onProgress = () => {}, D =
     }
   };
   ctx.addSign = addSign; ctx.signs = { V, H: Hs, batch: signB };
-  const clearOfRoads = (p, side, s, half = 5) => !junction(p, side * (p.halfRoad + 1.5), s - half, 1.5) && !junction(p, side * (p.halfRoad + 1.5), s + half, 1.5) && !junction(p, side * (p.halfRoad + 1.5), s, 1.5);
+  const clearOfRoads = (p, side, s, half = 5) => { const l = side * (p.halfAt(s) + 1.5); return !junction(p, l, s - half, 1.5) && !junction(p, l, s + half, 1.5) && !junction(p, l, s, 1.5); };
   { // the main road + the crossing roads
     const R = rng(31337);
     for (const p of [main, ...track.cross]) {
@@ -754,25 +762,26 @@ export async function buildCity(scene, tex, M, track, onProgress = () => {}, D =
       // stage 3: the stretch before Odeon Circle (the start line) is busy too: stalls on the pavements, knots of people
       if (isMain) for (let s = track.sStart - 34, i = 0; s < track.sStart + 12; i++, s += 9.5 + R() * 3) {
         const side = i % 2 ? 1 : -1, ss = s;
-        if (!clearOfRoads(p, side, s - 2, 4) || !hasFront(p, side, s)) continue;
+        if (!clearOfRoads(p, side, s - 2, 4) || !hasFront(p, side, s) || (D && D.noStall && D.noStall(ctx, p, side, p.wrapS(s)))) continue;
         job(p, s, (R2) => { frame(p, ss, side); addStall(C, placeKit, pick(R2, stallKits), side * 8.55, 0, R2, { onRoad: false }); });
         job(p, s, (R2) => { frame(p, ss + 4.5, -side); C.person(i % 3 ? 'stand' : 'walk', -side * 8.3, 0, R2, 0, side > 0 ? Math.PI : 0); });
       }
       // night-market stalls: on the pavements, some parked in the kerb lane. Thick on the seafood stretch.
-      if (isMain) for (let s = track.sStart + 66, i = 0; s < MK.finish - 20; i++) {
-        const th = themeAt(p, s), side = i % 2 ? 1 : -1, onRoad = i % 4 === 2, ss = s;
-        if (clearOfRoads(p, side, s - 2, 4) && hasFront(p, side, s)) job(p, s, (R2) => { frame(p, ss, side); addStall(C, placeKit, pick(R2, stallKits), side * (onRoad ? 10 - p.sidewalk - 0.75 : 8.55), 0, R2, { onRoad }); });
+      if (isMain) for (let s = track.sStart + 66, i = 0; s < S_END - 20; i++) {
+        const th = themeAt(p, LOOP ? p.wrapS(s) : s), side = i % 2 ? 1 : -1, onRoad = i % 4 === 2, ss = s;
+        if (clearOfRoads(p, side, s - 2, 4) && hasFront(p, side, s) && !(D && D.noStall && D.noStall(ctx, p, side, LOOP ? p.wrapS(s) : s))) job(p, s, (R2) => { frame(p, ss, side); addStall(C, placeKit, pick(R2, stallKits), side * (onRoad ? 10 - p.sidewalk - 0.75 : 8.55), 0, R2, { onRoad }); });
         s += (D ? D.stallGap(th) : th === 'seafood' ? 17 : th === 'modern' ? 40 : 27) + R() * 9;
       }
       // street furniture: bins, plant pots, parked motorbikes along the kerb
       for (let s = isMain ? track.sStart - 30 : 9, i = 0; s < p.len - 6; i++, s += 12.5 + R() * 5) {
         const side = i % 2 ? 1 : -1, ii = i, ss = s;
-        if (clearOfRoads(p, side, s - 1.4, 2.2) && hasFront(p, side, s)) job(p, s, (R2) => furniture(p, side, ss, ii, R2));
+        if (clearOfRoads(p, side, s - 1.4, 2.2) && hasFront(p, side, s) && !(D && D.noStall && D.noStall(ctx, p, side, s, 'furniture'))) job(p, s, (R2) => furniture(p, side, ss, ii, R2));
       }
       // people: knots of bystanders and strollers on both pavements
       for (const side of [-1, 1]) for (let s = (isMain ? 20 : 12) + (side > 0 ? 9 : 0), i = 0; s < p.len - 8; i++, s += (isMain ? 19 : 26) + R() * 8) {
         const kind = i % 2 ? 'walk' : 'stand', ss = s, half = kind === 'walk' ? 12 : 5;
         if (!clearOfRoads(p, side, s, half) || !hasFront(p, side, s)) continue;
+        if (D && D.noStall && D.noStall(ctx, p, side, s, 'people')) continue;
         if (isMain && YW && Math.abs(s - MK.gate) < 34) continue;
         job(p, s, (R2) => { frame(p, ss, side); C.person(kind, side * (10 - p.sidewalk / 2 - 0.1), 0, R2, 0, side > 0 ? 0 : Math.PI); });
       }
@@ -936,6 +945,7 @@ export async function buildCity(scene, tex, M, track, onProgress = () => {}, D =
     /** Is the footprint (half extents hx across, hz along a street heading h) clear of every road and of the temple? Sampled every ~4 m. */
     const free = (x, z, hx, hz, h) => {
       if ((x - TEMPLE.x) ** 2 + (z - TEMPLE.z) ** 2 < (Math.max(hx, hz) + 24) ** 2) return false;
+      if (D && D.reserved && D.reserved(ctx, x, z, Math.max(hx, hz))) return false; // (a square, a monument's island, a temple's ground)
       const c = Math.cos(h), sn = Math.sin(h), nx = Math.ceil(hx / 2), nz = Math.ceil(hz / 2);
       for (let i = -nx; i <= nx; i++) for (let j = -nz; j <= nz; j++) {
         const lx = (i / nx) * hx, lz = (j / nz) * hz;
@@ -967,8 +977,8 @@ export async function buildCity(scene, tex, M, track, onProgress = () => {}, D =
     };
     for (const side of [-1, 1]) {
       // mid-rise apartment blocks just behind the shophouses, some with rooftop neon signs
-      for (let s = 10, i = 0; s < main.len + 20; s += 17 + R() * 14, i++) {
-        const w = 11 + R() * 7, h = (20 + R() * 20) * SKY_H, lat = side * (main.wall + 13 + R() * 5), [x, z] = main.w(lat, s), tint = pick(R, [0xffe0c8, 0xd0dcff, 0xffd0e8]), sign = i % 2 === 0, r0 = R(), def = Hs[Math.floor(R() * Hs.length)];
+      for (let s = 10, i = 0; s < main.len + (LOOP ? -8 : 20); s += 17 + R() * 14, i++) {
+        const w = 11 + R() * 7, h = (20 + R() * 20) * SKY_H, lat = side * (main.wallAt(s) + 13 + R() * 5), [x, z] = main.w(lat, s), tint = pick(R, [0xffe0c8, 0xd0dcff, 0xffd0e8]), sign = i % 2 === 0, r0 = R(), def = Hs[Math.floor(R() * Hs.length)];
         if (!free(x, z, 5, w / 2, main.at(s, _o).h)) continue;
         const ss = s;
         job(main, s, () => {
@@ -985,8 +995,8 @@ export async function buildCity(scene, tex, M, track, onProgress = () => {}, D =
         });
       }
       // three rows of towers, further and taller
-      for (const [dist, hMin, hVar, step] of [[44, 40, 60, 30], [78, 60, 90, 38], [120, 80, 130, 52]]) {
-        for (let s = -40; s < main.len + 60; s += step * (0.7 + R() * 0.6)) {
+      for (const [dist, hMin, hVar, step] of [[44, 40, 60, 30], [78, 60, 90, 38], [120, 80, 130, 52]].slice(0, D && D.skyline && D.skyline.rows !== undefined ? D.skyline.rows : 3)) {
+        for (let s = LOOP ? 0 : -40; s < main.len + (LOOP ? -step * 0.5 : 60); s += step * (0.7 + R() * 0.6)) {
           const lat = side * (dist + SKY_OUT + R() * 26), [x, z] = main.w(lat, s), w = 15 + R() * 14, d = 15 + R() * 14, h = (hMin + R() * hVar) * SKY_H, st = Math.floor(R() * 4), h0 = main.at(s, _o).h;
           if (!free(x, z, w / 2, d / 2, h0)) continue;
           job(main, s, () => { frameAt(x, z, h0); add(w, d, h, 1.0 + dist / 120, st); });
@@ -995,7 +1005,7 @@ export async function buildCity(scene, tex, M, track, onProgress = () => {}, D =
     }
     // the far cluster beyond Saphan Han, seen down the last straight
     const e = main.at(main.len, {}), ec = Math.cos(e.h), es = Math.sin(e.h);
-    for (const [lx, lz, h, st] of [[-52, 200, 170, 1], [34, 240, 240, 2], [84, 180, 130, 3], [-110, 230, 190, 2], [130, 250, 160, 1], [-14, 320, 150, 0], [60, 360, 210, 1], [-80, 400, 260, 2], [0, 500, 300, 1]]) {
+    if (!LOOP) for (const [lx, lz, h, st] of [[-52, 200, 170, 1], [34, 240, 240, 2], [84, 180, 130, 3], [-110, 230, 190, 2], [130, 250, 160, 1], [-14, 320, 150, 0], [60, 360, 210, 1], [-80, 400, 260, 2], [0, 500, 300, 1]]) {
       const x = e.x + ec * lx + es * lz, z = e.z + es * lx - ec * lz, w = 24 + R() * 10;
       job(main, main.len, () => { frameAt(x, z, e.h); add(w, 24, h, 4, st); });
     }
@@ -1043,6 +1053,7 @@ export async function buildCity(scene, tex, M, track, onProgress = () => {}, D =
   group.add(sky);
 
   const show = (m, on) => { if (m && m.visible !== on) m.visible = on; };
+  const DR = D && D.draw ? { ...DRAW, ...D.draw } : DRAW; // (a district may draw less far: a compact loop has every chunk within reach)
   const _dir = new THREE.Vector3();
   return {
     group, road, chunks, crowd, kits, poleSet, sky, buildingCount: lotCount, temple: TEMPLE, extra,
@@ -1066,17 +1077,17 @@ export async function buildCity(scene, tex, M, track, onProgress = () => {}, D =
       let n = 0;
       for (const c of chunks) {
         const d = Math.hypot(c.x - cx, c.z - cz) - c.r, m = c.meshes;
-        show(m.city, d < DRAW.city); show(m.shop, d < DRAW.shop); show(m.detail, d < DRAW.detail); show(m.props, d < DRAW.props);
+        show(m.city, d < DR.city); show(m.shop, d < DR.shop); show(m.detail, d < DR.detail); show(m.props, d < DR.props);
         // the road only mirrors what is close: far chunks move to layer 1 (main camera only)
-        const near = d < DRAW.reflect;
+        const near = d < DR.reflect;
         if (c.near !== near) { c.near = near; for (const q of [m.city, m.shop]) if (q) q.layers.mask = (q.layers.mask & ~3) | (near ? 1 : 2); }
-        if (d < DRAW.city) n++;
+        if (d < DR.city) n++;
       }
       camera.getWorldDirection(_dir);
       const fl = Math.hypot(_dir.x, _dir.z) || 1;
-      crowd.update(cx, cz, DRAW.crowd, _dir.x / fl, _dir.z / fl);
-      kits.update(cx, cz, DRAW.props, _dir.x / fl, _dir.z / fl);
-      poleSet.update(cx, cz, DRAW.detail + 30, _dir.x / fl, _dir.z / fl);
+      crowd.update(cx, cz, DR.crowd, _dir.x / fl, _dir.z / fl);
+      kits.update(cx, cz, DR.props, _dir.x / fl, _dir.z / fl);
+      poleSet.update(cx, cz, DR.detail + 30, _dir.x / fl, _dir.z / fl);
       sky.position.x = cx; sky.position.z = cz;
       return n;
     },

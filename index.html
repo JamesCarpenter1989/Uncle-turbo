@@ -162,6 +162,16 @@ body.lowfx #fx{display:block}
 #fxDown{background:radial-gradient(ellipse at center,rgba(128,150,142,.3) 20%,rgba(40,58,52,.5) 62%,rgba(6,12,10,.9) 100%)}
 /* Low quality has no shader vignette, so use a cheap CSS one instead */
 #grainless{position:fixed;inset:0;z-index:3;pointer-events:none;background:radial-gradient(ellipse at center,transparent 55%,rgba(4,2,14,.55) 100%)}
+/* ---- lap races: the banner over the line (LAP 2 / FINAL LAP, with the lap's time under it) ---- */
+#lapBanner{top:27%;left:50%;transform:translate(-50%,-50%);text-align:center;white-space:nowrap;opacity:0;pointer-events:none}
+#lapBanner b{display:block;font:italic 800 clamp(26px,11vh,64px)/1.05 Kanit,system-ui,sans-serif;color:#d9fbff;text-shadow:0 0 12px var(--cyan),0 0 34px rgba(25,227,255,.7),0 2px 3px #000}
+#lapBanner small{display:block;margin-top:.25em;font:700 clamp(12px,4.2vh,22px)/1.1 Kanit,system-ui,sans-serif;letter-spacing:.06em;color:#fff3c4;text-shadow:0 0 10px #ffb020,0 1px 2px #000}
+#lapBanner.final b{color:#ffe9f4;text-shadow:0 0 14px var(--pink),0 0 44px var(--pink),0 2px 3px #000;font-size:clamp(30px,13vh,78px)}
+#lapBanner.show{animation:lapb 2.6s ease-out forwards}
+@keyframes lapb{0%{opacity:0;transform:translate(-50%,-50%) scale(1.5)}10%{opacity:1;transform:translate(-50%,-50%) scale(1)}80%{opacity:1}100%{opacity:0;transform:translate(-50%,-56%) scale(.96)}}
+body.over #lapBanner,body.paused #lapBanner{display:none}
+#finLaps{white-space:pre-line;margin-top:.5em;font:700 clamp(10px,2.9vh,15px)/1.3 Kanit,system-ui,sans-serif;letter-spacing:.04em;color:#d9fbff;text-shadow:0 0 8px rgba(25,227,255,.6),0 1px 2px #000}
+#finLaps:empty{display:none}
 /* ---- countdown ---- */
 #count{top:38%;left:50%;transform:translate(-50%,-50%);font-family:Kanit,system-ui,sans-serif;font-style:italic;font-weight:800;font-size:clamp(70px,34vh,220px);line-height:1;color:#fff3c4;
   text-shadow:0 0 14px #ffb020,0 0 44px #ff6a00,0 2px 3px #000;opacity:0}
@@ -310,7 +320,8 @@ body.playing #build{display:none}
 </div>
 <div id="hint" class="hud game-ui"></div>
 <div id="count" class="hud"></div>
-<div id="build" class="hud">Stage 5 · Rivals · Race</div>
+<div id="lapBanner" class="hud"><b></b><small></small></div>
+<div id="build" class="hud">Stage 6b · Monument Loop</div>
 
 <!-- left thumb: steer (slide up into DRIFT while steering). In "hold sides" mode the pad goes and a DRIFT button takes its place. -->
 <div id="steerPad" class="ui ctl game-ui"><div id="padD">DRIFT<small>ดริฟท์ · slide up</small></div><div id="padL">◀</div><div id="padR">▶</div></div>
@@ -346,6 +357,7 @@ body.playing #build{display:none}
         <div id="finBest"></div><div id="finBestScore"></div>
       </div>
       <div id="finBreak"></div>
+      <div id="finLaps"></div>
     </div>
     <ol id="finOrder"></ol>
   </div>

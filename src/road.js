@@ -74,10 +74,14 @@ const TILE = 14.8; // metres of road per repeat of the asphalt texture (its tyre
 /** A flat ribbon along a path, in the Reflector's own plane (x = world x, y = -world z). uv: u across, v along. */
 function ribbon(path, lat0, lat1, step = 2) {
   const n = Math.ceil(path.len / step), pos = [], uv = [], idx = [];
+  // (stage 6b: a road of changing width follows its kerbs; round a closed road the texture repeats a whole number of times)
+  const vary = !!path.hr, TV = path.closed && !path.circle ? path.len / Math.max(1, Math.round(path.len / TILE)) : TILE;
   for (let i = 0; i <= n; i++) {
-    const s = (i / n) * path.len, a = path.w(lat0, s), b = path.w(lat1, s);
+    const s = (i / n) * path.len;
+    if (vary) { lat1 = path.halfAt(s) + 0.2; lat0 = -lat1; }
+    const a = path.w(lat0, s), b = path.w(lat1, s);
     pos.push(a[0], -a[1], 0, b[0], -b[1], 0);
-    uv.push(lat0 / TILE + 0.5, s / TILE, lat1 / TILE + 0.5, s / TILE);
+    uv.push(lat0 / TILE + 0.5, s / TV, lat1 / TILE + 0.5, s / TV);
     if (i < n) { const k = i * 2; idx.push(k, k + 2, k + 1, k + 1, k + 2, k + 3); }
   }
   const g = new THREE.BufferGeometry();

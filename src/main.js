@@ -176,13 +176,13 @@ async function boot() {
         },
         fixedAt: () => track.main.w(0, track.sOf(desc.district.probeAt || { start: 64 })),
         /** the street at (x, z), for the reflections' parallax box */
-        frame(x, z) { const l = track.locate(x, z, loc.h, loc.path, {}), h = l.path.at(l.s).h; return [Math.cos(h), Math.sin(h), l.lat, l.path.wall + 0.3]; },
+        frame(x, z) { const l = track.locate(x, z, loc.h, loc.path, {}), h = l.path.at(l.s).h; return [Math.cos(h), Math.sin(h), l.lat, l.path.wallAt(l.s) + 0.3]; },
       });
       else probes.refresh(track.start.x, track.start.z);
       // records
       game.best = null; game.bestScore = 0; game.bestFree = 0; game.bestPos = 0;
       const rec = readRecords(desc);
-      Object.assign(game, { best: rec.best, bestScore: rec.bestScore, bestFree: rec.bestFree, bestPos: rec.bestPos });
+      Object.assign(game, { best: rec.best, bestScore: rec.bestScore, bestFree: rec.bestFree, bestPos: rec.bestPos, bestLap: rec.bestLap });
       hud.records(game.best, game.bestScore, game.bestFree, game.bestPos);
       Object.assign(debug, { track, desc, city, traffic, yaba, rivals, phys, ctrl, score, probes, twoWheel: ctrl.twoWheel });
       debug.bootMs = { textures: Math.round(t1 - t0), city: Math.round(t2 - t1), rest: Math.round(performance.now() - t2) };
@@ -195,9 +195,10 @@ async function boot() {
     } finally { loading = false; }
   };
   /** A track's saved bests. (Yaowarat keeps the keys it has had since stage 4.) */
-  const recKeys = (d) => ({ best: 'ut-best-' + d.key, score: 'ut-bestscore-' + d.key, pos: 'ut-bestpos-' + d.key, free: d.id === 'yaowarat' ? 'ut-bestscore-free-v1' : 'ut-bestscore-free-' + d.key });
+  const recKeys = (d) => ({ lap: 'ut-bestlap-' + d.key, best: 'ut-best-' + d.key, score: 'ut-bestscore-' + d.key, pos: 'ut-bestpos-' + d.key, free: d.id === 'yaowarat' ? 'ut-bestscore-free-v1' : 'ut-bestscore-free-' + d.key });
   const readRecords = (d) => {
-    const k = recKeys(d), r = { best: null, bestScore: 0, bestFree: 0, bestPos: 0 };
+    const k = recKeys(d), r = { best: null, bestScore: 0, bestFree: 0, bestPos: 0, bestLap: null };
+    const bl = parseFloat(store.get(k.lap)); if (bl > 0) r.bestLap = bl;
     const b = parseFloat(store.get(k.best)); if (b > 0) r.best = b;
     const sc = parseInt(store.get(k.score), 10); if (sc > 0) r.bestScore = sc;
     const sf = parseInt(store.get(k.free), 10); if (sf > 0) r.bestFree = sf;
@@ -247,7 +248,7 @@ async function boot() {
 
   // ---- race / free drive -----------------------------------------------------------------------
   // menu -> countdown (3-2-1-ไป!) -> racing -> finished (time, race again) ; or free (no clock, no finish)
-  const game = { state: 'menu', mode: 'race', time: 0, cp: 0, lap: 0, prevS: null, progress: 0, count: 0, best: null, bestScore: 0, bestFree: 0, lost: 0, finishedAt: 0, paused: false, result: null, pos: 0, bestPos: 0 };
+  const game = { state: 'menu', mode: 'race', lapTimes: [], lapFrom: 0, bestLap: null, recLap: false, raceS: null, time: 0, cp: 0, lap: 0, prevS: null, progress: 0, count: 0, best: null, bestScore: 0, bestFree: 0, lost: 0, finishedAt: 0, paused: false, result: null, pos: 0, bestPos: 0 };
   const events = []; // this frame's score / pickup / crash events (score.js, yaba.js) -> HUD, sound, haptics
   let started = false, tracks = [], trackTried = null;
   const GRID_POS = () => desc.race.gridPos ?? 4;
@@ -276,6 +277,8 @@ async function boot() {
     phys.reset(st.x, st.z, st.heading);
     track.locate(st.x, st.z, st.heading, null, loc);
     game.time = 0; game.cp = 0; game.lap = 0; game.rel = null; game.prevS = track.lapLen ? null : track.mainS(loc); game.progress = 0; game.lost = 0;
+    game.lapTimes = []; game.lapFrom = 0; game.raceS = null;
+    game.recLap = false;
     game.pos = game.mode === 'race' ? GRID_POS() : 0; pos.shown = game.pos; pos.cand = game.pos; pos.t = 0;
     cam.snap = true;
     if (probes.live) probes.snap(st.x, st.z);
@@ -316,7 +319,8 @@ async function boot() {
     const recTime = game.best === null || game.time < game.best, recScore = r.total > game.bestScore;
     if (recTime) { game.best = game.time; store.set(RK.best, game.time); }
     if (recScore) { game.bestScore = r.total; store.set(RK.score, r.total); }
-    game.result = { time: game.time, ...r, best: game.best, bestScore: game.bestScore, recTime, recScore, counts: { ...score.counts }, crashes: score.crashes, pos: place, order, bestPos: game.bestPos, recPos };
+    game.result = { time: game.time, ...r, best: game.best, bestScore: game.bestScore, recTime, recScore, counts: { ...score.counts }, crashes: score.crashes, pos: place, order, bestPos: game.bestPos, recPos,
+      laps: game.lapTimes.slice(), bestLap: game.bestLap, recLap: game.recLap };
     hud.finish(game.result); hud.records(game.best, game.bestScore, game.bestFree, game.bestPos);
     audio.music(false); if (place <= 3) audio.fanfare(); buzz([40, 60, 40, 60, 120]);
   };
@@ -348,7 +352,7 @@ async function boot() {
       if (!t.playable) continue;
       const r = readRecords(t);
       rec.textContent = mode === 'free' ? (r.bestFree ? 'BEST ' + r.bestFree.toLocaleString('en-US') + ' PTS' : 'FREE DRIVE · ขับเล่น')
-        : r.best ? 'BEST ' + fmtTime(r.best) + (r.bestPos ? ' · ' + ORDINAL[r.bestPos - 1] : '') : 'NO TIME YET · ยังไม่มีสถิติ';
+        : r.best ? 'BEST ' + fmtTime(r.best, r.bestLap ? 1 : 2) + (r.bestLap ? ' · LAP ' + fmtTime(r.bestLap, 1) : '') + (r.bestPos ? ' · ' + ORDINAL[r.bestPos - 1] : '') : 'NO TIME YET · ยังไม่มีสถิติ';
     }
     pickI = Math.max(0, TRACKS.findIndex((t) => track && t.id === track.id));
     startEl.classList.add('pick'); tapEl.textContent = (mode === 'free' ? 'FREE DRIVE' : 'RACE') + ' · เลือกสนาม · CHOOSE A TRACK';
@@ -430,6 +434,7 @@ async function boot() {
       if (game.rel === null) game.lap = rel > L / 2 ? -1 : 0; else if (rel < game.rel - L / 2) game.lap++; else if (rel > game.rel + L / 2) game.lap--;
       game.rel = rel; s = track.sStart + game.lap * L + rel;
     }
+    game.raceS = s;
     if (game.state === 'racing') {
       game.time += dt;
       // checkpoints: invisible lines across the route (Yaowarat or Soi Texas), taken in order, driving forwards
@@ -438,6 +443,13 @@ async function boot() {
         while (cp && game.prevS < cp.s && s >= cp.s && s - game.prevS < 40) {
           game.cp++;
           score.checkpoint(events, !!cp.finish);
+          if (cp.line) { // lap races: over the line. The lap's time, the best lap (kept), and the call for the last one
+            const t = game.time - game.lapFrom, n = game.lapTimes.length + 1, rec = game.bestLap === null || t < game.bestLap;
+            game.lapTimes.push(t); game.lapFrom = game.time;
+            if (rec) { game.bestLap = t; game.recLap = true; store.set(recKeys(desc).lap, t); }
+            hud.lap(n, track.laps, t, rec, !!cp.finish);
+            if (!cp.finish) { audio.countBeep(n === track.laps - 1); buzz(n === track.laps - 1 ? [30, 40, 30, 40, 80] : 30); }
+          }
           if (cp.finish) { finish(); break; }
           cp = track.checkpoints[game.cp];
         }
@@ -503,7 +515,7 @@ async function boot() {
     cam.latS += (lat - cam.latS) * (1 - Math.exp(-dt * 4.5));
     // sideways: it sits a little towards the middle of the road and lags the tuk-tuk's lane changes; never inside the shop fronts
     let e = -0.2 * (1 - Math.abs(sr)) * cam.latS - (lat - cam.latS);
-    const lim = loc.path.wall - 0.8, camLat = lat + e - sr * dist;
+    const lim = loc.path.wallAt(loc.s) - 0.8, camLat = lat + e - sr * dist;
     e += clamp(camLat, -lim, lim) - camLat;
     // impacts: a short, smooth, low-frequency shake (no per-frame noise: that would flicker)
     if (ctrl.impact > 0) { cam.shake = Math.max(cam.shake, clamp(ctrl.impact / 9, 0.12, 1)); fx.impact = Math.max(fx.impact, ctrl.impact); ctrl.impact = 0; }
@@ -565,7 +577,7 @@ async function boot() {
     city.dyn.sync(phys.props);
     // the tuk-tuk as the traffic sees it (ms = how far along Yaowarat, Soi Texas included: the traffic lives around that)
     _pl.x = ctrl.x; _pl.z = ctrl.z; _pl.vx = ctrl.vx; _pl.vz = ctrl.vz; _pl.heading = ctrl.heading;
-    _pl.path = loc.path; _pl.s = loc.s; _pl.lat = loc.lat; _pl.inside = loc.inside; _pl.ms = track.mainS(loc); _pl.active = true; // (behind the menu too: the traffic goes round the waiting tuk-tuk)
+    _pl.path = loc.path; _pl.s = loc.s; _pl.lat = loc.lat; _pl.inside = loc.inside; _pl.ms = track.mainS(loc); _pl.raceS = track.lapLen ? game.raceS : null; _pl.active = true; // (behind the menu too: the traffic goes round the waiting tuk-tuk)
     updateCamera(dt);
     traffic.update(dt, _pl, camera, undefined, phys.alpha);
     rivals.update(dt, phys.alpha, camera);

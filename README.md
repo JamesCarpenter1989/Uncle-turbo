@@ -5,11 +5,48 @@ Built with Three.js + Rapier, played in the browser (phone landscape + gamepad),
 
 ## Status
 
+**Stage 6b · Monument Loop: Khao San, Ratchadamnoen Klang and Democracy Monument, the first LAP race**
+(`tracks/khaosan.js`, `districts/khaosan.js`, `districts/kstex.js`):
+
+- **Monument Loop · ถนนข้าวสาร · ราชดำเนิน** is card 3 on the track select: **3 laps** of a ~1.2 km closed circuit. The start
+  line is on **Ratchadamnoen Klang** facing the monument: a divided avenue of uniform cream-and-ochre 1930s blocks, a planted
+  median (hedge, trees, ornate twin-globe lamps), flags, and tall gilded frames holding patterned panels (no portraits).
+  Clockwise round **Democracy Monument** on its island (the turret with the constitution on two golden trays, four tall
+  ribbed wings leaning in over it, floodlit; a pill on the inner apron) → back down the far side of the median past the Khok
+  Wua square → west, and right into Chakrabongse past the white wall of a temple (an ordination hall under three tiers of
+  tiled roof, a gilded chedi: an original design) → right into **Khao San**, the backpacker strip: the road narrows to two
+  lanes between guesthouse fronts you look into (bars, a lobby, foot massage, a mini mart, a tattoo shop, clothes), neon for
+  hostels, roti and reggae bars (made-up names), carts on the pavements (pad thai, fruit shakes, spring rolls, scorpions on
+  sticks: PHOTO 10฿), massage chairs, banners, bunting and paper lanterns across the road, backpackers with rucksacks who hop
+  out of the way, tuk-tuk ranks at both ends → right down Tanao → left onto the avenue. **Soi Rambutan**, a tree-lined lane of
+  café tables behind the temple, cuts the corner into Chakrabongse (the shortcut, ~40 m shorter).
+- **Lap races**: the HUD counts LAP n/3, a banner calls each lap over the line with its time and **FINAL LAP** for the last,
+  the finish sheet lists the lap times, and the **best lap** is kept (`ut-bestlap-<key>`) and shown on the track's card with
+  the best race. Rivals race the loop (their look-ahead, the rubber band and the standings count laps; home, they ease off
+  and are put away once out of sight instead of parking on the circuit). FREE DRIVE goes round for ever.
+- **In the framework** (all three tracks run on it; Yaowarat and Sukhumvit are unchanged):
+  - `roads.main.closed: true` makes the main road a closed spline; places on a loop are points (`at: [x, z]`, `startAt`,
+    `from` / `to` for a shortcut), since a loop passes every z twice. `track.selfCorridor` lets the city keep clear of the
+    stretch of the same road that comes back past (the two sides of the avenue).
+  - `roads.main.widths: [[from, to, halfRoad, taper]]`: a road whose width changes (`path.halfAt(s)` / `wallAt(s)`). The
+    kerbs, pavements, colliders, lots, camera and recovery follow it; the traffic's outer lanes are shut where it narrows (a
+    long "parked" item either side: the drivers merge before it as they pull out round a parked car), the rivals keep to the
+    lines that fit.
+  - Traffic on a loop: no end wall, metres compared the short way round (`rel`), spawn and drop windows wrap. Per track:
+    `zones` (a speed limit: Khao San crawls), `bendSpeed` (slowing for tight corners), `busEnd` / `busFrom` (the buses keep
+    to the avenue: they pull in at a terminus and are put away when nobody is looking), `parked.sides` / `.avoid`.
+  - District hooks: `lotMask` (nothing built: the median, the island, the square, the temple's ground), `buildLot` (a
+    district's own buildings: none of Chinatown's facade art is used here), `reserved` (the skyline keeps off), `noSign` /
+    `noPole` / `noStall` / `noArrows`, `skyline.rows`, `draw` (its own draw distances).
+- **Draw calls** (Ultra): ~115-205 in a race here (median ~135). The district's facades and signs are two whole-route meshes on its own
+  atlas, its trees, lamps, carts, parked tuk-tuks and massage chairs are variants in the one instanced kit mesh, backpackers
+  are new crowd clusters in the one crowd mesh.
+
 **Stage 6a · tracks: the framework, the track select, and Sukhumvit** (`src/tracks/`, `src/districts/`):
 
 - **Track select**: RACE / FREE DRIVE now opens five neon cards (name, Thai name, tagline, your best time and place).
-  **1 Dragon Gold Run · Yaowarat** and **2 Skytrain Sprint · Sukhumvit** are playable; Monument Loop · Khao San,
-  Golden Bridge · Rama VIII and Victory Circle · Victory Monument say COMING SOON. Keys: arrows + Enter, Esc = back.
+  **1 Dragon Gold Run · Yaowarat**, **2 Skytrain Sprint · Sukhumvit** and (stage 6b) **3 Monument Loop · Khao San** are
+  playable; Golden Bridge · Rama VIII and Victory Circle · Victory Monument say COMING SOON. Keys: arrows + Enter, Esc = back.
   The track played last stands behind the menu at the next visit (`?track=sukhumvit` forces one).
 - **A track is a description** (`src/tracks/<id>.js`, plain data; `tracks/index.js` lists them and loads one when its card
   is tapped, behind the loading bar):

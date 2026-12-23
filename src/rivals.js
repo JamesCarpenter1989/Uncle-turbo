@@ -52,7 +52,9 @@ export function createRivals(scene, tex, M, track, traffic, yaba, settings) {
   const { main } = track, V = tex.veh.rects, RV = track.desc.rivals, GRID = track.desc.race.grid, GRID_POS = track.desc.race.gridPos ?? 4;
   const CAND_MAIN = RV.cands, CAND_SOI = RV.candsSoi || [-1.5, 0, 1.5], KERB = RV.kerb ?? 1e9, LINE_K = RV.lineK ?? 3.5, LINE_K_SOI = RV.lineKSoi ?? 1.2;
   const LAT_MIN = RV.latMin ?? -(main.halfRoad - 0.85), LAT_MAX = RV.latMax ?? main.halfRoad - 0.85, FIN_LATS = RV.finishLats, LANE_W = RV.laneW ?? 1.75;
-  const LAP = track.lapLen;
+  const LAP = track.lapLen, LOOP = !!main.closed, NBK = Math.ceil(main.len / 20);
+  // (stage 6b: round a closed road, metres are compared the short way round)
+  const rel = LOOP ? (d) => { d %= LAP; return d > LAP / 2 ? d - LAP : d < -LAP / 2 ? d + LAP : d; } : (d) => d;
   // the shortcuts (Soi Texas ...): which one a road is, and which one comes next along the main road
   const SC = track.shortcuts, scOf = new Map(SC.map((q) => [q.path, q]));
   const nextSC = (s) => { for (const q of SC) if (s < q.sIn + 4) return q; return null; };
@@ -131,15 +133,16 @@ export function createRivals(scene, tex, M, track, traffic, yaba, settings) {
   };
   void spare;
   let plRef = null, plV = 0;
+  let stamp = 0;
   const gather = (r) => {
-    nItems = 0;
+    nItems = 0; stamp++;
     const s = r.s, path = r.path;
     if (path === main) {
       const dyn = traffic.dyn;
       for (let i = 0; i < dyn.length; i++) {
         const it = dyn[i];
         if (it === r.item || it.wall) continue;
-        const d = it.s - s; if (d < -14 || d > 100) continue;
+        const d = rel(it.s - s); if (d < -14 || d > 100) continue;
         if (it.rival) { const o = it.ref; push(d, it.bl, it.bw, it.back, it.front, it.speed, 4, o, o.lat, HW); }
         else if (it.player) push(d, it.bl, it.bw, it.back, it.front, it.speed, 3, null);
         else if (it.cross) push(d, it.lat, it.hw, it.back, it.front, 0, 1, null);
@@ -152,9 +155,10 @@ export function createRivals(scene, tex, M, track, traffic, yaba, settings) {
       if (plRef && plRef.active && plRef.path === path) { const d = plRef.s - s; if (d > -14 && d < 100) push(d, plRef.lat, HW + 0.02, HL, HL, plV, 3, null); }
     }
     const arr = traffic.statics.get(path);
-    if (arr) for (let b = Math.max(0, Math.floor((s - 6) / 20)), b1 = Math.floor((s + 96) / 20); b <= b1; b++) {
-      const B = arr[b]; if (!B) continue;
-      for (let i = 0; i < B.length; i++) { const it = B[i], d = it.s - s; if (d < -8 || d > 100) continue; push(d, it.lat, it.hw, it.back, it.front, 0, path !== main ? 5 : 1, null); }
+    const wrapB = LOOP && path === main;
+    if (arr) for (let b = wrapB ? Math.floor((s - 6) / 20) : Math.max(0, Math.floor((s - 6) / 20)), b1 = Math.floor((s + 96) / 20); b <= b1; b++) {
+      const B = arr[wrapB ? ((b % NBK) + NBK) % NBK : b]; if (!B) continue;
+      for (let i = 0; i < B.length; i++) { const it = B[i], d = wrapB ? rel(it.s - s) : it.s - s; if (d < -8 || d > 100 || (it.closure && it.seen === stamp)) continue; if (it.closure) it.seen = stamp; push(d, it.lat, it.hw, it.back, it.front, 0, path !== main ? 5 : it.closure ? 6 : 1, null); }
     }
     // people on the carriageway (zebras when Yaowarat is red, walkers across the soi)
     const peds = traffic.peds, ah = path.at(s, _o2).h, fx = Math.sin(ah), fz = -Math.cos(ah);
@@ -219,13 +223,14 @@ export function createRivals(scene, tex, M, track, traffic, yaba, settings) {
     gather(r);
     const cands = r.path === main ? CAND_MAIN : CAND_SOI;
     let best = r.lat, bs = -1e9;
+    const room = r.path === main && main.hr ? Math.min(main.halfAt(r.s), main.halfAt(r.s + ds)) - 0.9 : 1e9;
     for (const L of cands) {
-      if (!spotFree(ds, L)) continue;
+      if (!spotFree(ds, L) || Math.abs(L) > room) continue;
       const sc = Math.min(40, gapIn(L, HW, 0.2)) - Math.abs(L - r.lat) * 3 - (Math.abs(L) > KERB ? 8 : 0);
       if (sc > bs) { bs = sc; best = L; }
     }
     const spin1 = Math.round(r.spin / (Math.PI * 2)) * Math.PI * 2;
-    r.rec = { t: 0, lat0: r.lat, lat1: best, s0: r.s, s1: Math.min(r.path.len - 8, r.s + ds), spin0: r.spin, spin1, roll0: r.roll };
+    r.rec = { t: 0, lat0: r.lat, lat1: best, s0: r.s, s1: LOOP && r.path === main ? r.s + ds : Math.min(r.path.len - 8, r.s + ds), spin0: r.spin, spin1, roll0: r.roll };
     r.st = 'recover'; r.v = 0; r.latV = 0; r.spinV = 0; r.rollT = 0; r.stuck = 0;
   };
   /** A curve flown from where the rival is to (x1, z1, heading h1): the fork into Soi Texas and back out. */
@@ -277,7 +282,7 @@ export function createRivals(scene, tex, M, track, traffic, yaba, settings) {
       plRef = pl; stepN++;
       const racing = game.state === 'racing', over = game.state === 'finished';
       if (racing || over) { running = true; clock += h; } else running = false;
-      if (pl && pl.ms !== null && pl.ms !== undefined) plMsLast = pl.ms;
+      if (pl && pl.ms !== null && pl.ms !== undefined && (!LOOP || (pl.raceS !== null && pl.raceS !== undefined))) plMsLast = LOOP ? pl.raceS : pl.ms; // (lap races: the player's metres with every lap counted, as r.ms is)
       plDone = over;
       const px = ctrl.cur.x, pz = ctrl.cur.z, ph = ctrl.heading, pvx = ctrl.vx, pvz = ctrl.vz;
       plV = Math.hypot(pvx, pvz);
@@ -288,6 +293,7 @@ export function createRivals(scene, tex, M, track, traffic, yaba, settings) {
       for (let n = 0; n < list.length; n++) {
         const r = list[n];
         if (!r.active) continue;
+        if (r.st === 'gone') { r.x = r.z = r.px = r.pz = 1e6; r.col.y = -40; r.item.on = false; r.speed = r.v = 0; continue; } // (home, and off the circuit)
         r.px = r.x; r.pz = r.z; r.ph = r.h; r.pspin = r.spin; r.proll = r.roll; r.phop = r.hop; r.plift = r.lift;
         const p = r.p;
         if (r.crashT > 0) r.crashT -= h;
@@ -305,14 +311,17 @@ export function createRivals(scene, tex, M, track, traffic, yaba, settings) {
           if ((r.think -= h) <= 0) {
             r.think = 0.1 + Math.random() * 0.05;
             const cands = onMain ? CAND_MAIN : CAND_SOI, cAhead = path.curv(s + 22 + r.v);
-            const lineLat = onMain ? clamp(LINE_MID + clamp(cAhead * 260, -1, 1) * LINE_K, LAT_MIN, LAT_MAX) : clamp(cAhead * 260, -1, 1) * LINE_K_SOI;
+            // (stage 6b: where the road narrows, only the lines that fit: here and a little way on)
+            const room = onMain && main.hr ? Math.min(main.halfAt(s), main.halfAt(s + 10 + r.v), main.halfAt(s + 26 + r.v * 1.5)) - 0.9 : 1e9;
+            const lineLat = onMain ? clamp(LINE_MID + clamp(cAhead * 260, -1, 1) * LINE_K, Math.max(LAT_MIN, -room), Math.min(LAT_MAX, room)) : clamp(cAhead * 260, -1, 1) * LINE_K_SOI;
             const forSoi = onMain && r.takeSoi && r.finished === null && s > sJ1 - 95 && s < sJ1;
             const escape = r.stuck > 2.2;
             let pill = null;
-            if (r.pills < RIVAL.maxPills && r.boosts + r.pills < RIVAL.maxBoosts && r.finished === null) for (const q of yaba.pills) if (q.on && q.path === path && !r.took.has(q.i) && q.s - s > 6 && q.s - s < 55) { pill = q; break; }
+            if (r.pills < RIVAL.maxPills && r.boosts + r.pills < RIVAL.maxBoosts && r.finished === null) for (const q of yaba.pills) if (q.on && q.path === path && !r.took.has(q.i) && Math.abs(q.lat) < room && (onMain ? rel(q.s - s) : q.s - s) > 6 && (onMain ? rel(q.s - s) : q.s - s) < 55) { pill = q; break; }
             let best = r.latT, bs = -1e9, bg = 0;
             for (let k = 0; k < cands.length; k++) {
               const L = cands[k];
+              if (L > room || L < -room) continue;
               const g = gapIn(L, HW, 0.12), gc = Math.min(g, 90);
               let sc = gc + (g < 70 ? clamp(gSp, 0, 14) * 1.6 : 0);
               if (!escape) {
@@ -320,7 +329,7 @@ export function createRivals(scene, tex, M, track, traffic, yaba, settings) {
                 if (onMain && Math.abs(L) > KERB) sc -= 9;       // the kerb lanes: things pull out, things are parked
                 if (Math.abs(L - r.latT) < 0.2) sc += p.lc;      // stubbornness
                 if (forSoi) sc -= Math.abs(L - RV.soiLat) * 7;    // the soi leaves from the right-hand side
-                if (pill && Math.abs(pill.lat - L) < 1.0 && gc > pill.s - s) sc += 16;
+                if (pill && Math.abs(pill.lat - L) < 1.0 && gc > rel(pill.s - s)) sc += 16;
                 if (r.finished !== null) sc -= Math.abs(L - FIN_LATS[r.finIdx % 5]) * 5; // past the flag: spread out
               }
               if (sc > bs && (Math.abs(L - r.lat) < 0.3 || !sideBusy(r, L, p.ram > 0.6 && Math.random() < 0.5))) { bs = sc; best = L; bg = g; }
@@ -331,12 +340,12 @@ export function createRivals(scene, tex, M, track, traffic, yaba, settings) {
               const it = items[i];
               if ((it.kind === 3 || it.kind === 4) && Math.abs(it.d) < 2.6 && Math.abs(it.lat - r.lat) < 3.6 && Math.abs(it.lat - r.lat) > 1.3 && Math.random() < 0.25 * p.ram) { best = clamp(it.lat, CAND_MAIN[0], CAND_MAIN[CAND_MAIN.length - 1]); r.blind = 0; break; }
             }
-            r.latT = best;
+            r.latT = room < 1e8 ? clamp(best, -room, room) : best;
             // mistakes: brakes late now and then (more of them for the Farang, fewer on Hard)
             if (r.grace <= 0 && r.finished === null && Math.random() < p.err * d.errors / 60 * 0.125) {
               if (Math.random() < 0.6) r.blind = rnd(0.45, 0.9);
               else if (p.wild && r.v > 11) { crash(r, Math.random() < 0.4); }
-              else r.latT = clamp(r.latT + (Math.random() < 0.5 ? -LANE_W : LANE_W), cands[0], cands[cands.length - 1]);
+              else r.latT = clamp(r.latT + (Math.random() < 0.5 ? -LANE_W : LANE_W), Math.max(cands[0], -room), Math.min(cands[cands.length - 1], room));
             }
             // show-off / overcooked it: up on two wheels for a moment
             if (r.liftT <= 0 && r.v > 10.5 && r.finished === null && (Math.random() < p.show / 60 * 0.125 || (Math.abs(r.latV) > 3.0 && Math.random() < 0.12))) {
@@ -355,12 +364,18 @@ export function createRivals(scene, tex, M, track, traffic, yaba, settings) {
           // ---- how fast ----
           const gapMs = r.ms - plMsLast, bk = clamp((Math.abs(gapMs) - d.band[0]) / (d.band[1] - d.band[0]), 0, 1);
           const rubber = plDone || !running ? 1 : gapMs > 0 ? 1 - d.ease * bk : 1 + d.help * bk;
-          const empty = r.ms > focus + 225 || r.ms < focus - 58 ? RIVAL.emptyRoad : 1;
+          const dF = LOOP ? rel(r.ms - focus) : 0, empty = (LOOP ? dF > 225 || dF < -58 : r.ms > focus + 225 || r.ms < focus - 58) ? RIVAL.emptyRoad : 1;
           let want = p.top * d.pace * rubber * r.form * empty * (onMain ? 1 : RIVAL.soiPace);
           let acc = p.accel, aLat = RIVAL.latAcc;
           if (r.boostT > 0) { r.boostT -= h; want = Math.max(want, d.boost * (onMain ? 1 : 0.75)); acc += RIVAL.boostAccel; aLat *= 1.25; if (r.boostT <= 0) r.downT = RIVAL.comedown; }
           else if (r.downT > 0) { r.downT -= h; want *= 0.88; }
-          if (r.finished !== null) { const stopS = main.closed ? r.finS + 60 + r.finIdx * 6 : Math.min(main.len - 42, track.sFinish + 20 + r.finIdx * 6); want = Math.min(9, Math.sqrt(2 * 4 * Math.max(0, stopS - (main.closed ? r.ms : s)))); }
+          if (r.finished !== null && LOOP) {
+            // STAGE 6b: a lap track has no road beyond the flag to park on (the others are still racing round it): it eases off,
+            // carries on with the traffic, and is put away once the haze (or the camera's back) has it
+            want = Math.min(want, 8.5);
+            const dx = r.x - px, dz = r.z - pz, ahead = dx * Math.sin(ph) - dz * Math.cos(ph);
+            if (clock - r.finished > 2.5 && (dx * dx + dz * dz > (VIEW - 12) * (VIEW - 12) || (ahead < -30 && !plDone))) { r.st = 'gone'; r.v = 0; r.latV = 0; }
+          } else if (r.finished !== null) { const stopS = Math.min(main.len - 42, track.sFinish + 20 + r.finIdx * 6); want = Math.min(9, Math.sqrt(2 * 4 * Math.max(0, stopS - s))); }
           let vT = want;
           // the bends ahead
           for (let k = 0; k < 5; k++) {
@@ -387,10 +402,10 @@ export function createRivals(scene, tex, M, track, traffic, yaba, settings) {
           const lvMax = Math.min(p.latV, 0.3 * r.v + (r.stuck > 2.2 ? 1.1 : 0.15));
           const lvT = clamp((latT - r.lat) * 2.4, -lvMax, lvMax), dv = clamp(lvT - r.latV, -11 * h, 11 * h);
           r.latV += dv; r.lat += r.latV * h;
-          const half = path.halfRoad - 0.85 + (onMain ? 0 : Math.max(0, 30 - Math.min(s, path.len - s)) * 0.12), hi = onMain ? LAT_MAX : half, lo = onMain ? LAT_MIN : -half;
+          const half = path.halfRoad - 0.85 + (onMain ? 0 : Math.max(0, 30 - Math.min(s, path.len - s)) * 0.12), hw2 = onMain && main.hr ? main.halfAt(s) - 0.85 : 1e9, hi = onMain ? Math.min(LAT_MAX, hw2) : half, lo = onMain ? Math.max(LAT_MIN, -hw2) : -half;
           if (r.lat > hi) { r.lat = hi; if (r.latV > 0) r.latV = 0; } else if (r.lat < lo) { r.lat = lo; if (r.latV < 0) r.latV = 0; }
           r.s += r.v * h / clamp(1 - r.lat * c0, 0.75, 1.3);                               // (the inside of a bend is the shorter way round)
-          if (main.closed && onMain && r.s >= main.len) { r.s -= main.len; r.sc = SC[0] || null; r.took.clear(); } // lap races: round again
+          if (main.closed && onMain && r.s >= main.len) { r.s -= main.len; r.sc = SC[0] || null; r.took.clear(); if (r.sc) r.takeSoi = Math.random() < r.p.soi; } // lap races: round again (and think again about the shortcut)
           r.odo += r.v * h;
           // ---- touching the traffic / a parked car / a stall ----
           for (let i = 0; i < nItems; i++) {
@@ -458,7 +473,7 @@ export function createRivals(scene, tex, M, track, traffic, yaba, settings) {
           if (u >= 1) { const t = m.then; r.path = t.path; r.s = t.s; r.lat = r.latT = t.lat; r.latV = 0; r.man = null; r.st = 'drive'; r.think = 0; r.stuck = 0; }
         } else if (r.st === 'crash') {
           r.v = Math.max(0, r.v - 13 * h); r.s += r.v * h; r.lat += r.latV * h; r.latV *= Math.exp(-h * 3);
-          const half = r.path.halfRoad - 0.85; r.lat = r.path === main ? clamp(r.lat, LAT_MIN - 2, LAT_MAX + 2) : clamp(r.lat, -half - 2, half + 2);
+          const half = r.path.halfRoad - 0.85, hw2 = r.path === main && main.hr ? main.halfAt(r.s) + 1.15 : 1e9; r.lat = r.path === main ? clamp(r.lat, Math.max(LAT_MIN - 2, -hw2), Math.min(LAT_MAX + 2, hw2)) : clamp(r.lat, -half - 2, half + 2);
           r.spin += r.spinV * h; r.spinV *= Math.exp(-h * 2.0);
           r.roll += (r.rollT * 1.45 - r.roll) * (1 - Math.exp(-h * 7));
           if ((r.timer -= h) <= 0) startRecover(r);
@@ -536,17 +551,17 @@ export function createRivals(scene, tex, M, track, traffic, yaba, settings) {
         }
         // ---- what the others read ----
         r.yaw = -(r.h + r.spin);
-        const c = r.col; c.x = r.x; c.z = r.z; c.yaw = r.yaw; c.y = r.st === 'recover' ? -40 : 0; // (no body while it hops: it must not land on the player)
+        const c = r.col; c.x = r.x; c.z = r.z; c.yaw = r.yaw; c.y = r.st === 'recover' || r.st === 'gone' ? -40 : 0; // (no body while it hops: it must not land on the player)
         const it = r.item;
-        it.on = r.path === main && r.st !== 'recover' && r.st !== 'man';
+        it.on = r.path === main && r.st !== 'recover' && r.st !== 'man' && r.st !== 'gone';
         if (it.on) { it.s = r.s; it.lat = r.lat; it.bl = (r.lat + r.latT) / 2; it.bw = HW + 0.02 + Math.abs(r.latT - r.lat) / 2; it.speed = r.st === 'crash' ? 0 : r.v; it.hw = HW; }
       }
 
       // ---- each other: no two in the same place ----
       for (let i = 0; i < list.length; i++) {
-        const a = list[i]; if (!a.active || a.st === 'recover') continue;
+        const a = list[i]; if (!a.active || a.st === 'recover' || a.st === 'gone') continue;
         for (let j = i + 1; j < list.length; j++) {
-          const b = list[j]; if (!b.active || b.st === 'recover') continue;
+          const b = list[j]; if (!b.active || b.st === 'recover' || b.st === 'gone') continue;
           const dx = b.x - a.x, dz = b.z - a.z; if (dx * dx + dz * dz > 14) continue;
           const fx = Math.sin(a.h), fz = -Math.cos(a.h), f = dx * fx + dz * fz, l = dx * -fz + dz * fx;
           if (Math.abs(l) >= 1.5 || Math.abs(f) >= 3.2) continue;
@@ -607,7 +622,7 @@ export function createRivals(scene, tex, M, track, traffic, yaba, settings) {
         time += dt;
         for (const r of list) {
           const g = r.g;
-          if (!r.active) { if (g.visible) g.visible = false; r.tag.show = false; continue; }
+          if (!r.active || r.st === 'gone') { if (g.visible) g.visible = false; r.tag.show = false; continue; }
           const jump = (r.x - r.px) ** 2 + (r.z - r.pz) ** 2 > 4, a = jump ? 1 : alpha;
           const x = r.px + (r.x - r.px) * a, z = r.pz + (r.z - r.pz) * a, hd = r.ph + wrapPi(r.h - r.ph) * a + r.pspin + (r.spin - r.pspin) * a;
           const roll = r.proll + (r.roll - r.proll) * a, hop = r.phop + (r.hop - r.phop) * a, lift = r.plift + (r.lift - r.plift) * a;

@@ -53,7 +53,12 @@ const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
 
 export function buildTraffic(scene, tex, M, track, city, audio) {
   const main = track.main, LANES = main.lanes, V = tex.veh.rects, TD = track.desc.traffic, LEN = main.len;
-  const S0 = track.sStart, END = main.len - (TD.endMargin ?? 34);
+  // STAGE 6b: a closed main road (lap tracks) has no end: the traffic goes round and round. Metres along it are compared
+  // the short way round (`rel`); nothing below reaches further than half a lap.
+  const LOOP = !!main.closed, HALF = LEN / 2, NB = Math.ceil(LEN / 20);
+  const rel = LOOP ? (d) => { d %= LEN; return d > HALF ? d - LEN : d < -HALF ? d + LEN : d; } : (d) => d;
+  const wrap = (s) => ((s % LEN) + LEN) % LEN;
+  const S0 = track.sStart, END = LOOP ? Infinity : main.len - (TD.endMargin ?? 34);
   DENSITY.race = TD.density.race; DENSITY.free = TD.density.free; DENSITY.main = DENSITY.race;
   // ---- the carriageways ("ways"): A = the main road the way the race goes. A two-way road has B as well: the oncoming
   // side, in its OWN road coordinates (track.opp: the same line the other way round, s' = len - s, lat' = -lat), so every
@@ -80,6 +85,7 @@ export function buildTraffic(scene, tex, M, track, city, audio) {
   const statics = new Map(); // path -> [bucket] -> [item]
   const addStatic = (path, it) => {
     let arr = statics.get(path); if (!arr) { arr = []; statics.set(path, arr); }
+    if (LOOP && path === main) { for (let b = Math.floor((it.s - it.back) / BUCKET), b1 = Math.floor((it.s + it.front) / BUCKET); b <= b1; b++) { const k = ((b % NB) + NB) % NB, B = arr[k] || (arr[k] = []); if (!B.includes(it)) B.push(it); } return; }
     for (let b = Math.max(0, Math.floor((it.s - it.back) / BUCKET)); b <= Math.floor((it.s + it.front) / BUCKET); b++) (arr[b] || (arr[b] = [])).push(it);
   };
   {
@@ -91,7 +97,7 @@ export function buildTraffic(scene, tex, M, track, city, audio) {
         const a = (ob.yaw || 0) + p.at(r.s, _o).h, ca = Math.abs(Math.cos(a)), sa = Math.abs(Math.sin(a));
         const hx = ob.shape === 'cyl' ? ob.r : ob.hx ?? 0.3, hz = ob.shape === 'cyl' ? ob.r : ob.hz ?? 0.3;
         const el = ca * hx + sa * hz, es = sa * hx + ca * hz;
-        if (Math.abs(r.lat) - el > p.halfRoad - 0.25) continue; // on the pavement
+        if (Math.abs(r.lat) - el > p.halfAt(r.s) - 0.25) continue; // on the pavement
         if (soft && p.kind !== 'soi') continue;                    // tables and stools only matter to the soi's bikes
         if (WB && p === main) { // two-way: each side keeps its own list (the far side's in its own, mirrored, coordinates)
           if (r.lat - el < 0) addStatic(main, { s: r.s, lat: r.lat, hw: el, back: es, front: es, speed: 0, fixed: true });
@@ -100,11 +106,29 @@ export function buildTraffic(scene, tex, M, track, city, audio) {
       }
     };
     for (const c of city.physics.chunks) for (const ob of c.statics) take(ob, false);
+    // STAGE 6b: where the road narrows (Khao San) the outer lanes are shut: a long "parked" item either side, so the drivers
+    // merge before it exactly as they pull out round a parked car, and nobody stops at the kerb or is spawned in there
+    if (main.hr) {
+      const need = Math.max(...LANES.map(Math.abs)) + 1.3, edge = main.halfMin - 1.3; // (the lane lines by the kerbs go too: the strip's edges belong to people on foot)
+      for (let i = 0, a = -1; i <= main.n; i++) {
+        const shut = i < main.n && main.hr[i] < need;
+        if (shut && a < 0) a = i;
+        if (!shut && a >= 0) { for (const sd of [-1, 1]) addStatic(main, { s: a * main.ds, lat: sd * (edge + 4), hw: 4, back: 1, front: (i - a) * main.ds, speed: 0, fixed: true, closure: true }); a = -1; }
+      }
+    }
     for (const ob of city.physics.props) take({ shape: 'cyl', r: 0.45, x: ob.x, z: ob.z }, true);
   }
   /** Is the band lat +- hw free of fixed things between s0 and s1? */
   const bandFree = (path, lat, hw, s0, s1) => {
     const arr = statics.get(path); if (!arr) return true;
+    if (LOOP && path === main) {
+      const c = (s0 + s1) / 2, h = (s1 - s0) / 2;
+      for (let b = Math.floor(s0 / BUCKET), b1 = Math.floor(s1 / BUCKET); b <= b1; b++) {
+        const B = arr[((b % NB) + NB) % NB]; if (!B) continue;
+        for (let i = 0; i < B.length; i++) { const it = B[i], d = rel(it.s - c); if (d + it.front > -h && d - it.back < h && Math.abs(it.lat - lat) < it.hw + hw) return false; }
+      }
+      return true;
+    }
     for (let b = Math.max(0, Math.floor(s0 / BUCKET)); b <= Math.floor(s1 / BUCKET); b++) {
       const B = arr[b]; if (!B) continue;
       for (let i = 0; i < B.length; i++) { const it = B[i]; if (it.s + it.front > s0 && it.s - it.back < s1 && Math.abs(it.lat - lat) < it.hw + hw) return false; }
@@ -183,8 +207,9 @@ export function buildTraffic(scene, tex, M, track, city, audio) {
       addStatic(v.path, { s: v.s, lat: v.lat, hw: v.hw, back: v.back, front: v.front, speed: 0, fixed: true });
     };
     for (let i = 0, s = track.sOf(PK.from); i < parked.length && s < track.sOf(PK.to); i++, s += PK.step[0] + RP() * PK.step[1]) {
-      const side = i % 2 ? -1 : 1;
+      const side = PK.sides ? PK.sides[i % PK.sides.length] : i % 2 ? -1 : 1;
       let ss = s;
+      if (PK.avoid && PK.avoid.some((q) => Math.abs(rel(track.sOf(q.at) - ss)) < q.r)) continue;
       for (let k = 0; k < 8 && (track.inCorridor(...main.w(side * (main.halfRoad + 1), ss - 7), { except: main, margin: 3 }) || track.inCorridor(...main.w(side * (main.halfRoad + 1), ss + 7), { except: main, margin: 3 })); k++) ss += 9;
       park(parked[i], ss, side);
     }
@@ -459,7 +484,7 @@ export function buildTraffic(scene, tex, M, track, city, audio) {
     let gap = 1e9, sp = 0, who = null;
     const s = v.s, f = v.front, dyn = v.way.dyn;
     for (let i = 0; i < dyn.length; i++) {
-      const it = dyn[i], d = it.s - s;
+      const it = dyn[i], d = LOOP ? rel(it.s - s) : it.s - s;
       if (d <= 0 || d > 95 || it === v) continue;
       const dl = it.bl - lat;
       if (dl >= it.bw + hw + mg || -dl >= it.bw + hw + mg) continue;
@@ -469,9 +494,9 @@ export function buildTraffic(scene, tex, M, track, city, audio) {
     }
     const arr = statics.get(v.way.path);
     if (arr) for (let b = Math.floor(s / BUCKET), b1 = Math.floor((s + 75) / BUCKET); b <= b1; b++) {
-      const B = arr[b]; if (!B) continue;
+      const B = arr[LOOP ? b % NB : b]; if (!B) continue;
       for (let i = 0; i < B.length; i++) {
-        const it = B[i], d = it.s - s;
+        const it = B[i], d = LOOP ? rel(it.s - s) : it.s - s;
         if (d <= 0) continue;
         const dl = it.lat - lat;
         if (dl >= it.hw + hw + mg || -dl >= it.hw + hw + mg) continue;
@@ -485,7 +510,7 @@ export function buildTraffic(scene, tex, M, track, city, audio) {
   const rearOK = (v, lat, hw, mg, k) => {
     const s = v.s, dyn = v.way.dyn;
     for (let i = 0; i < dyn.length; i++) {
-      const it = dyn[i], d = s - it.s;
+      const it = dyn[i], d = LOOP ? rel(s - it.s) : s - it.s;
       if (d < 0 || d > 45 || it === v || it.wall) continue;
       const dl = it.bl - lat;
       if (dl >= it.bw + hw + mg || -dl >= it.bw + hw + mg) continue;
@@ -498,7 +523,7 @@ export function buildTraffic(scene, tex, M, track, city, audio) {
   const alongside = (v, lat, hw, mg) => {
     const s = v.s, dyn = v.way.dyn;
     for (let i = 0; i < dyn.length; i++) {
-      const it = dyn[i], d = it.s - s;
+      const it = dyn[i], d = LOOP ? rel(it.s - s) : it.s - s;
       if (it === v || it.wall || d > it.back + v.front + 0.7 || -d > it.front + v.back + 0.7) continue;
       const dl = it.bl - lat;
       if (dl < it.bw + hw + mg && -dl < it.bw + hw + mg) return true;
@@ -529,11 +554,12 @@ export function buildTraffic(scene, tex, M, track, city, audio) {
   const consider = (v, urgent) => {
     const sl = slotsOf(v), mg = mgOf(v), K = v.K, i0 = v.slot;
     let force = 0;
-    if (v.stop) { const k = v.stop.side < 0 ? 0 : sl.length - 1; if (i0 !== k && v.stop.s - v.s < 55) force = k > i0 ? 1 : -1; }
+    if (v.stop) { const k = v.stop.side < 0 ? 0 : sl.length - 1; if (i0 !== k && rel(v.stop.s - v.s) < 55) force = k > i0 ? 1 : -1; }
     else if (v.pull) { const inner = v.lat < 0 ? 1 : sl.length - 2; if (i0 === 0 || i0 === sl.length - 1) force = inner > i0 ? 1 : -1; else v.pull = false; }
     if (v.turn && !force) { const k = v.turn.dir < 0 ? 0 : sl.length - 1; if (i0 === k) return; force = k > i0 ? 1 : -1; } // turning off: from the kerb lane
     lead(v, sl[i0] + v.off, v.hw, mg);
     const g0 = gapOut;
+    if (!force && whoOut && whoOut.closure && g0 < 85) force = v.lat < 0 ? 1 : -1; // (stage 6b) its lane ends where the road narrows: merge in good time
     const a0 = idm(v, gapOut, spOut, v.cruise) - kerbBias(v, i0);
     let best = -1, bestA = -1e9;
     const blockedByFixed = whoOut && whoOut.fixed;
@@ -604,7 +630,8 @@ export function buildTraffic(scene, tex, M, track, city, audio) {
   const projMain = (x, z, i0, range) => {
     let best = 1e18, bi = -1;
     const a = Math.max(0, i0 - range), b = Math.min(main.n, i0 + range);
-    for (let i = a; i <= b; i += 2) { const d = (main.px[i] - x) ** 2 + (main.pz[i] - z) ** 2; if (d < best) { best = d; bi = i; } }
+    if (LOOP) for (let k = i0 - range; k <= i0 + range; k += 2) { const i = ((k % main.n) + main.n) % main.n, d = (main.px[i] - x) ** 2 + (main.pz[i] - z) ** 2; if (d < best) { best = d; bi = i; } }
+    else for (let i = a; i <= b; i += 2) { const d = (main.px[i] - x) ** 2 + (main.pz[i] - z) ** 2; if (d < best) { best = d; bi = i; } }
     main.project(x, z, bi, _p);
     return _p;
   };
@@ -626,20 +653,32 @@ export function buildTraffic(scene, tex, M, track, city, audio) {
     // (the physics body jumps to it: it has moved more than 4 m)
   };
   /** Put a mover on the main road at s if there is a free slot there. */
-  const NOT_BIKES = ['taxi', 'car', 'song', 'bus', 'tuk'];
+  const NOT_BIKES = ['taxi', 'car', 'song', 'bus', 'tuk'], NOT_BUSES = ['taxi', 'car', 'song', 'tuk', 'bike'];
+  // STAGE 6b, a track's own rules: stretches with a speed limit (a crowded strip), slowing for tight corners, and where the
+  // buses live (from .. end: at `end` they pull in to their terminus and are put away once nobody is looking)
+  const ZONES = (TD.zones || []).map((q) => ({ a: track.sOf(q.from), b: track.sOf(q.to), vmax: q.vmax }));
+  const BEND = TD.bendSpeed || 0;
+  const BUS = TD.busEnd ? { end: track.sOf(TD.busEnd.at), side: TD.busEnd.side || -1, from: track.sOf(TD.busFrom || { start: 0 }), n: 0 } : null;
+  const limit = (s, want) => {
+    for (let i = 0; i < ZONES.length; i++) { const q = ZONES[i]; if (rel(s - q.a) > 0 && rel(q.b - s) > 0) { if (q.vmax < want) want = q.vmax; } else { const d = rel(q.a - s); if (d > 0 && d < 40) { const v = q.vmax + d * 0.16; if (v < want) want = v; } } }
+    if (BEND) for (let k = 0; k < 3; k++) { const c = Math.abs(main.curv(s + 4 + k * 9)); if (c > 0.008) { const v = Math.sqrt(BEND / c) + k * 1.6; if (v < want) want = v; } }
+    return want;
+  };
   let nBikes = 0;
   const SP_BIKE = TD.spawn.bike, SP_CAR = TD.spawn.car, SP_CAR2 = SP_CAR.slice().reverse(), BIKES_MAX = TD.bikesMax ?? 12;
   const spawnMain = (s, W = WA) => {
     let v = takeFree(null);
     if (v && v.kind === 'bike' && nBikes >= BIKES_MAX) v = takeFree(NOT_BIKES); // (some bikes are kept back for the soi and the side roads)
+    if (v && v.kind === 'bus' && BUS && !(rel(s - BUS.from) > 0 && rel(BUS.end - 70 - s) > 0)) v = takeFree(NOT_BUSES); // (stage 6b: the buses keep to the avenue)
     if (!v) return false;
+    if (LOOP) s = wrap(s);
     const sl = slotsOf(v), bike = v.kind === 'bike', dyn = W.dyn;
     const order = bike ? SP_BIKE.slice() : R() < 0.5 ? SP_CAR : SP_CAR2;
     if (bike && R() < 0.5) order.reverse();
     v.off = bike ? rr(-0.06, 0.06) : rr(-0.13, 0.13);
     for (const j of order) {
       const lat = sl[j] + v.off; let ok = bandFree(W.path, lat, v.hw + 0.2, s - v.back - 4, s + v.front + 30);
-      for (let i = 0; ok && i < dyn.length; i++) { const it = dyn[i]; if (Math.abs(it.s - s) < 9 + (W.mir ? Math.abs(it.speed) : it.speed) * 0.7 + v.front && Math.abs(it.bl - lat) < it.bw + v.hw + 0.3) ok = false; }
+      for (let i = 0; ok && i < dyn.length; i++) { const it = dyn[i]; if (Math.abs(LOOP ? rel(it.s - s) : it.s - s) < 9 + (W.mir ? Math.abs(it.speed) : it.speed) * 0.7 + v.front && Math.abs(it.bl - lat) < it.bw + v.hw + 0.3) ok = false; }
       if (!ok) continue;
       wake(v, W.path, s, lat, 1, 'drive'); v.slot = j; v.bl = lat; v.bw = v.hw; if (bike) nBikes++;
       dyn.push(v);
@@ -655,19 +694,23 @@ export function buildTraffic(scene, tex, M, track, city, audio) {
     // -- things it wants to do: stop at the kerb, call at a bus stop, turn off
     if (v.st === 'drive' && !v.stop && !v.turn) {
       if (v.kind === 'bus') {
-        for (const b of W.busStops) if (b !== v.lastStop && b.s - v.s > 30 && b.s - v.s < 76) {
+        if (BUS && !W.mir) { // the terminus: the last 90 m of the buses' road
+          const d = rel(BUS.end - v.s);
+          if (d > 14 && d < 90) { const sT = wrap(BUS.end - BUS.n * 13.5); if (rel(sT - v.s) > 10) { v.stop = { s: sT, side: BUS.side, dwell: 1e9, haz: false, term: true }; BUS.n++; } }
+        }
+        if (!v.stop) for (const b of W.busStops) if (b !== v.lastStop && rel(b.s - v.s) > 30 && rel(b.s - v.s) < 76) {
           if (bandFree(main, b.side * TD.kerbBand, v.hw + 0.3, v.s + 8, b.s + 12)) v.stop = { s: b.s, side: b.side, dwell: rr(4.5, 6.5), haz: false, bus: b }; else v.lastStop = b; // (something parked on the way in: next stop)
           break;
         }
       } else if ((v.kind === 'taxi' || v.kind === 'song') && (v.stopT -= dt) <= 0) {
-        const sT = v.s + rr(34, 46), side = v.lat < 0 ? -1 : 1;
+        const sT = LOOP ? wrap(v.s + rr(34, 46)) : v.s + rr(34, 46), side = W.kerbSides.length === 1 ? W.kerbSides[0] : v.lat < 0 ? -1 : 1;
         if (sT < END - 40 && !nearCrossing(W, sT, 24) && !keepClear(W, sT, 'taxi') && bandFree(main, side * TD.kerbBand, v.hw + 0.3, v.s + 6, sT + 14)) v.stop = { s: sT, side, dwell: v.kind === 'taxi' ? rr(3.5, 6) : rr(2.8, 4), haz: v.kind === 'taxi', drop: R() < 0.7 };
         else v.stopT = 2.5;
       }
       if (!v.stop && v.kind !== 'bus' && v.jn !== undefined && !W.mir) {
         // turning off at the next junction? (decided once per junction, from the lane it is already in)
         for (const X of crossings) {
-          if (!X.c || v.jn === X || X.c.sMain - v.s < 55 || X.c.sMain - v.s > 95) continue;
+          if (!X.c || v.jn === X || rel(X.c.sMain - v.s) < 55 || rel(X.c.sMain - v.s) > 95) continue;
           v.jn = X;
           const left = v.lat < 0;
           if (WB && !left) continue; // (a two-way road: nobody turns right across the oncoming side)
@@ -681,6 +724,7 @@ export function buildTraffic(scene, tex, M, track, city, audio) {
     const half = Math.abs(v.latT - v.lat) / 2;
     lead(v, (v.lat + v.latT) / 2, v.hw + half, mg);
     let gap = gapOut, lsp = spOut, want = v.cruise, squeeze = 99; const who = whoOut;
+    if (ZONES.length || BEND) want = limit(v.s, want);
     v.ld = who;
     if (who && who.fixed && half > 0.12 && Math.abs(who.lat - v.latT) >= who.hw + v.hw + mg) {
       // pulling out round a parked car: the lane it is moving into is clear of it, so creep past its corner
@@ -698,13 +742,13 @@ export function buildTraffic(scene, tex, M, track, city, audio) {
       // nose against a parked car: back off a little (reversing lights), then pull out
       v.timer -= dt;
       let room = 1e9;
-      for (let i = 0; i < dyn.length; i++) { const it = dyn[i], d = v.s - it.s; if (d > 0 && d < 20 && it !== v && Math.abs(it.bl - v.lat) < it.bw + v.hw + 0.2) room = Math.min(room, d - v.back - it.front); }
+      for (let i = 0; i < dyn.length; i++) { const it = dyn[i], d = rel(v.s - it.s); if (d > 0 && d < 20 && it !== v && Math.abs(it.bl - v.lat) < it.bw + v.hw + 0.2) room = Math.min(room, d - v.back - it.front); }
       if (v.timer <= 0 || Math.min(gap, squeeze) > 4.5 || room < 1.6) { v.st = 'drive'; v.rev = false; v.s0x = squeeze === 99 && gap > 4 ? 3.2 : 0; v.revCd = 5; v.think = 0; acc = 0; v.speed = 0; }
       else { v.speed = -1.3; acc = 0; }
     } else {
       if (v.stop) {
-        const d = v.stop.s - v.s, k = v.stop.side < 0 ? 0 : sl.length - 1;
-        if (d < -4 || (d < 7 && v.slot !== k) || v.still > 4) { v.stop = null; v.stopT = rr(8, 20); } // missed it / cannot get there
+        const d = rel(v.stop.s - v.s), k = v.stop.side < 0 ? 0 : sl.length - 1;
+        if (d < -4 || (d < 7 && v.slot !== k) || v.still > (v.stop.term ? 9 : 4)) { if (v.stop.term) { BUS.n = Math.max(0, BUS.n - 1); v.noTerm = true; } v.stop = null; v.stopT = rr(8, 20); } // missed it / cannot get there
         else {
           if (v.slot === k || d < 16) { const g = d + K.s0 - 0.3; if (g < gap) { gap = Math.max(0.06, g); lsp = 0; } }
           if (v.slot === k) v.latT = v.stop.side * (v.kind === 'bus' ? TD.stopLat.bus : TD.stopLat.taxi);
@@ -713,14 +757,14 @@ export function buildTraffic(scene, tex, M, track, city, audio) {
             if (v.stop.bus) v.lastStop = v.stop.bus;
             if (v.stop.drop || v.stop.bus) { // someone gets out and walks into a shop (or two off the bus)
               const side = v.stop.side;
-              for (let n = v.stop.bus ? 2 : 1, i = 0; i < n; i++) { const ss = v.s + (v.stop.bus ? -2.5 + i * 3 : 0.4), a = main.w(side * (v.lat * side + v.hw + 0.5), ss), b = main.w(side * (main.wall - 0.4), ss + rr(-3, 3)); walk(a[0], a[1], b[0], b[1], 0.8 + i * 0.7, 0, 0.8); }
+              for (let n = v.stop.bus ? 2 : 1, i = 0; i < n; i++) { const ss = v.s + (v.stop.bus ? -2.5 + i * 3 : 0.4), a = main.w(side * (v.lat * side + v.hw + 0.5), ss), b = main.w(side * (main.wallAt(ss) - 0.4), ss + rr(-3, 3)); walk(a[0], a[1], b[0], b[1], 0.8 + i * 0.7, 0, 0.8); }
             }
           }
         }
       }
       if (v.turn && v.still > 3) v.turn = null; // boxed in: forget the turn
       if (v.turn) { // slow for the corner; the turn starts at the line of the lane it will take
-        const X = v.turn.X, c = X.c, sLine = c.sMain - -v.turn.dir * c.halfRoad / 2, d = sLine - 9 - v.s, kerb = v.slot === (v.turn.dir < 0 ? 0 : sl.length - 1);
+        const X = v.turn.X, c = X.c, sLine = c.sMain - -v.turn.dir * c.halfRoad / 2, d = rel(sLine - 9 - v.s), kerb = v.slot === (v.turn.dir < 0 ? 0 : sl.length - 1);
         if (kerb) want = Math.min(want, 4.6 + Math.max(0, d) * 0.3);
         if (d <= 0 && !(kerb && Math.abs(v.lat - v.latT) < 0.7)) v.turn = null; // did not make it across to the kerb lane: carry straight on
         else if (d <= 0) {
@@ -764,6 +808,7 @@ export function buildTraffic(scene, tex, M, track, city, audio) {
     v.yawOff += (Math.atan2(v.latV, Math.max(Math.abs(v.speed), 3.5)) * Math.min(1, 4.6 / (v.front + v.back)) - v.yawOff) * Math.min(1, dt * 8); // (a long bus swings its nose less)
     const ds = v.speed * dt;
     v.s += ds; v.odo += ds;
+    if (LOOP) { if (v.s >= LEN) v.s -= LEN; else if (v.s < 0) v.s += LEN; }
     setPose(v);
   };
 
@@ -863,7 +908,7 @@ export function buildTraffic(scene, tex, M, track, city, audio) {
   const updateCrossings = (dt) => {
     for (const X of crossings) {
       X.t += dt;
-      const near = Math.abs(focus - X.zs) < 270;
+      const near = Math.abs(rel(focus - X.zs)) < 270;
       if (X.busy > 0) X.busy -= dt;
       if (!X.red) {
         // traffic for the crossing road sets off so that it is waiting at the line when Yaowarat is held
@@ -883,15 +928,15 @@ export function buildTraffic(scene, tex, M, track, city, audio) {
         if (X.t >= X.cycle) {
           X.red = true; X.tr = 0; X.pedsOut = false; X.spawned = false;
           // a driver too close to stop comfortably goes through (and the cross traffic waits for it)
-          for (const v of pool) if (v.active && v.way) { const w = v.way.mir ? X.wallB : X.wall, d = w.s - v.s - v.front; v.run = d > -8 && d < (v.speed * v.speed) / 9 ? w : v.run === w ? null : v.run; }
+          for (const v of pool) if (v.active && v.way) { const w = v.way.mir ? X.wallB : X.wall, d = rel(w.s - v.s) - v.front; v.run = d > -8 && d < (v.speed * v.speed) / 9 ? w : v.run === w ? null : v.run; }
         }
       } else {
         X.tr += dt;
         if (!X.pedsOut && X.tr > 0.25) {
           X.pedsOut = true;
           if (near) for (let n = 2 + Math.floor(R() * 3), i = 0; i < n; i++) {
-            const side = R() < 0.5 ? -1 : 1, o = rr(-1.4, 1.4), a = main.w(side * (main.wall - 0.5), X.zs + o), b = main.w(-side * (main.wall - 0.5), X.zs + o + rr(-0.5, 0.5));
-            walk(a[0], a[1], b[0], b[1], rr(0, 1.3), main.sidewalk - 0.5, main.sidewalk - 0.5 + main.halfRoad * 2, X);
+            const side = R() < 0.5 ? -1 : 1, o = rr(-1.4, 1.4), a = main.w(side * (main.wallAt(X.zs) - 0.5), X.zs + o), b = main.w(-side * (main.wallAt(X.zs) - 0.5), X.zs + o + rr(-0.5, 0.5));
+            walk(a[0], a[1], b[0], b[1], rr(0, 1.3), main.sidewalk - 0.5, main.sidewalk - 0.5 + main.halfAt(X.zs) * 2, X);
           }
         }
         let busy = false, waiting = false;
@@ -979,14 +1024,23 @@ export function buildTraffic(scene, tex, M, track, city, audio) {
         WB.dyn.push(v); WB.n++; if (v.kind === 'bike') nBikes++;
       } else if (v.path === main && !v.man) {
         // (stage 4: at the far end of the road nothing vanishes in plain sight: it queues at the end wall and goes once it is out of view)
+        if (LOOP) {
+          const dd = rel(v.s - focus);
+          if (dd > DENSITY.dropAhead || dd < -DENSITY.dropBehind) { release(v); continue; }
+          // (the buses' terminus: one that has pulled in, or has gone past it, is put away when nobody is looking)
+          if (BUS && v.kind === 'bus' && (!v.vis || v.d2 > 130 * 130) && ((v.st === 'stopped' && v.stop && v.stop.term) || (rel(v.s - BUS.end) > 6 && rel(v.s - BUS.end) < 420))) { release(v); continue; }
+          if (dd > 0) nAhead++;
+        } else {
         if ((v.s > END && (!v.vis || v.d2 > 160 * 160)) || v.s > focus + DENSITY.dropAhead || v.s < focus - DENSITY.dropBehind) { release(v); continue; }
+        if (v.s > focus) nAhead++;
+        }
         v.bl = (v.lat + v.latT) / 2; v.bw = v.hw + Math.abs(v.latT - v.lat) / 2; // the band it takes up: its lane and the one it is moving into
-        dyn.push(v); nMain++; if (v.s > focus) nAhead++; if (v.kind === 'bike') nBikes++;
+        dyn.push(v); nMain++; if (v.kind === 'bike') nBikes++;
       } else if (v.path.kind !== 'soi') {
         // on a crossing road or mid-turn: something across Yaowarat's lanes while it is inside the corridor
         const X = v.route ? v.route.X : v.jn;
         if (X && X.c) {
-          if (Math.abs(focus - X.c.sMain) > 340 && !v.man) { release(v); continue; }
+          if (Math.abs(rel(focus - X.c.sMain)) > 340 && !v.man) { release(v); continue; }
           const r = projMain(v.x, v.z, Math.round(X.c.sMain / main.ds), 24);
           if (Math.abs(r.lat) < main.halfRoad + 2.2) {
             const a = v.yaw + main.at(r.s, _o).h, ca = Math.abs(Math.cos(a)), sa = Math.abs(Math.sin(a)), hl = (v.front + v.back) / 2, m = v.mi;
@@ -994,14 +1048,15 @@ export function buildTraffic(scene, tex, M, track, city, audio) {
             if (!WB || m.lat - m.hw < 0) dyn.push(m);
             if (WB && m.lat + m.hw > 0) { const m2 = v.mi2 || (v.mi2 = { cross: true }); m2.s = LEN - m.s; m2.lat = m2.bl = -m.lat; m2.hw = m2.bw = m.hw; m2.back = m2.front = m.back; m2.speed = 0; WB.dyn.push(m2); }
           }
-        } else if (v.st === 'leave' && Math.abs(focus - (v.jn && v.jn.c ? v.jn.c.sMain : focus)) > 340) { release(v); continue; }
+        } else if (v.st === 'leave' && Math.abs(rel(focus - (v.jn && v.jn.c ? v.jn.c.sMain : focus))) > 340) { release(v); continue; }
       }
     }
     if (plItem.on) dyn.push(plItem);
     for (let i = 0; i < api.rivals.length; i++) { const it = api.rivals[i].item; if (it.on) dyn.push(it); } // STAGE 5: the rival racers, seen exactly as the player is
     updateCrossings(dt);
     for (const X of crossings) if (X.red) dyn.push(X.wall);
-    dyn.push(WA.endWall);
+    if (!LOOP) dyn.push(WA.endWall);
+    if (BUS) { BUS.n = 0; for (let i = 0; i < pool.length; i++) { const v = pool[i]; if (v.active && v.stop && v.stop.term) BUS.n++; } }
     if (WB) {
       if (WB.pl.on) WB.dyn.push(WB.pl);
       for (const X of crossings) if (X.red) WB.dyn.push(X.wallB);
@@ -1015,11 +1070,12 @@ export function buildTraffic(scene, tex, M, track, city, audio) {
       let sB = focus - DENSITY.behind - R() * 30, sA = focus + DENSITY.far + R() * 40;
       for (const X of crossings) { // never in a junction or on a zebra: further back / further on
         const a0 = X.wall.s - 14, a1 = (X.c ? X.box1 : X.zs) + 8;
+        if (LOOP) { if (rel(sB - a0) > 0 && rel(sB - a1) < 0) sB = a0 - R() * 8; if (rel(sA - a0) > 0 && rel(sA - a1) < 0) sA = a1 + R() * 8; continue; }
         if (sB > a0 && sB < a1) sB = a0 - R() * 8;
         if (sA > a0 && sA < a1) sA = a1 + R() * 8;
       }
-      if (sB < lo && focus - lo > 38) sB = lo + R() * 4;
-      const okB = quiet <= 0 && sB >= lo && sB > focus - DENSITY.dropBehind + 6, okA = sA <= hi;
+      if (!LOOP && sB < lo && focus - lo > 38) sB = lo + R() * 4;
+      const okB = LOOP ? quiet <= 0 : quiet <= 0 && sB >= lo && sB > focus - DENSITY.dropBehind + 6, okA = LOOP || sA <= hi;
       if (okB && (nBehind < wantB || !okA)) spawnMain(sB);
       else if (okA && (nAhead < DENSITY.main - wantB || !okB)) spawnMain(sA);
     }
@@ -1111,7 +1167,8 @@ export function buildTraffic(scene, tex, M, track, city, audio) {
     const a = mode === 'race' ? s0 + 62 : s0 - 80, b = s0 + 255;
     for (let tries = 0, n = 0; tries < 260 && n < DENSITY.main; tries++) {
       const s = a + R() * (b - a);
-      if (s < 8 || s > END - 25 || (s > s0 - 28 && s < s0 + 50)) continue;
+      if (LOOP ? (s > s0 - 28 && s < s0 + 50) : s < 8 || s > END - 25 || (s > s0 - 28 && s < s0 + 50)) continue;
+      if (LOOP && crossings.some((X) => rel(s - (X.wall.s - 14)) > 0 && rel(s - ((X.c ? X.box1 : X.zs) + 8)) < 0)) continue;
       if (spawnMain(s)) n++;
     }
     if (WB) { // the oncoming side: already flowing towards the start line (and, in free drive, a little way past it)

@@ -2,7 +2,7 @@
 // A handful of small "clusters" (a knot of bystanders, a few strollers, the diners at one table, a stall vendor) are
 // modelled once each with human.js, then drawn INSTANCED wherever the city puts them (instances.js). The walk / sway / jump-clear animation runs in the vertex
 // shader in the cluster's own space (materials.js: M.people), so it works at any position and heading.
-import { Batch, rng, pick } from './kit.js';
+import { Batch, rng, pick, rbox } from './kit.js';
 import { InstancedSet } from './instances.js';
 import { addPerson } from './human.js';
 
@@ -60,6 +60,38 @@ export function buildCrowd(tex, M) {
       const x = (R() - 0.5) * 0.5, z = -1.3 + i * 1.25 + (R() - 0.5) * 0.3;
       addPerson(b, x, z, Math.PI / 2 + (R() - 0.5) * 0.9, R, { female: false, top: 'singlet', shirt: 0xff6a10, legs: 'long', pants: 0x26262e, pose: i % 2 ? 'phone' : 'hip', hat: i === 0 ? 'cap' : null, hatColor: 0xff6a10, anim: [x, z, R() * 6.28, 0] });
     }
+    return n;
+  });
+
+  // stage 6b: backpackers on Khao San: a knot of travellers at the edge of the road, rucksacks on (x = towards the shops)
+  const TRAVELLER = [0xf0c8a8, 0xe8b890, 0xf4d0b8, 0xd8a880, 0x9a6a46, 0xc89468];
+  const rucksack = (b, x, z, ry, k, col, A) => {
+    const c = Math.cos(ry), s = Math.sin(ry), bx = x + s * 0.2 * k, bz = z + c * 0.2 * k; // (a person looks down -z: the pack rides on the +z side)
+    b.add(rbox(0.36, 0.56, 0.24, 0.09, 2), { p: [bx, 0.16 + 1.2 * k, bz], r: [0, ry, 0], s: k, color: col, bright: 0.8, anim: A });
+    b.add(rbox(0.3, 0.16, 0.2, 0.07, 1), { p: [bx, 0.16 + 1.56 * k, bz], r: [0, ry, 0], s: k, color: 0x24242c, bright: 0.8, anim: A });
+  };
+  make('bp', 3, 89, (b, R, v) => {
+    let n = 0;
+    for (let i = 0; i < 3 + (v % 2); i++) {
+      const x = (R() - 0.5) * 0.7, z = -3.4 + i * 2.3 + (R() - 0.5) * 1.2, ry = R() * 6.28, A = [x, z, R() * 6.28, 0], k = 0.95 + R() * 0.12;
+      addPerson(b, x, z, ry, R, { k, skin: pick(R, TRAVELLER), top: pick(R, ['singlet', 'tee', 'floral', 'tee']), legs: pick(R, ['shorts', 'shorts', 'skirt', 'long']), pose: pick(R, ['phone', 'hip', 'down', 'bag']), hat: R() < 0.3 ? 'cap' : null, anim: A }); n++;
+      if (R() < 0.75) rucksack(b, x, z, ry, k, pick(R, [0xc02828, 0x1a50a0, 0x2a8a4a, 0xe8a020, 0x5a2a8a, 0x34343c]), A);
+    }
+    return n;
+  });
+  // ... and those walking the strip, up and down its edge
+  make('bpw', 2, 97, (b, R) => {
+    for (let i = 0; i < 4; i++) {
+      const x = -0.3 + i * 0.22 + (R() - 0.5) * 0.15, z = (R() * 2 - 1) * (WALK_RANGE - 1), dir = i % 2 ? 1 : -1, sp = 0.8 + R() * 0.5, ry = dir > 0 ? 0 : Math.PI, A = [x, z, R() * 6.28, dir * sp], k = 0.95 + R() * 0.12;
+      addPerson(b, x, z, ry, R, { k, skin: pick(R, TRAVELLER), top: pick(R, ['singlet', 'tee', 'floral']), legs: pick(R, ['shorts', 'shorts', 'long']), pose: 'down', anim: A });
+      if (i % 2 === 0) rucksack(b, x, z, ry, k, pick(R, [0xc02828, 0x1a50a0, 0x2a8a4a, 0xe8a020]), A);
+    }
+    return 4;
+  });
+  // ... and in the foot-massage chairs on the pavement (x = along the row, facing -z: the road)
+  make('mass', 2, 113, (b, R, v) => {
+    const n = 2 + v;
+    for (let i = 0; i < n; i++) { const x = -1.3 + i * 1.3; addPerson(b, x, 0.1, 0, R, { sit: true, seat: 0.46, skin: pick(R, TRAVELLER), legs: 'shorts', pose: 'lap', anim: [x, 0.1, R() * 6.28, 0] }); }
     return n;
   });
 

@@ -6,7 +6,9 @@ export const TRACKS = [
   { n: 2, id: 'sukhumvit', key: 'sukhumvit-v1', playable: true, css: '#19e3ff', name: 'SKYTRAIN SPRINT', place: 'SUKHUMVIT', thai: 'ถนนสุขุมวิท',
     tagline: 'Nana → Asok · slalom the BTS pillars, oncoming traffic, the neon soi' },
   { n: 3, id: 'khaosan', key: 'khaosan-v1', playable: true, css: '#ff2e88', name: 'MONUMENT LOOP', place: 'KHAO SAN', thai: 'ข้าวสาร',
-    tagline: '3 laps · Democracy Monument roundabout, the Khao San strip, the temple soi' },
+    tagline: 'A lap race · Democracy Monument roundabout, the Khao San strip, the temple soi',
+    // v1.0: the player picks the laps on the card. `lapBase` = what the track's par and its first best times were for (they keep their keys).
+    lapChoice: [1, 2, 3], lapDefault: 2, lapBase: 3 },
   { n: 4, id: 'rama8', key: 'rama8-v1', playable: false, css: '#ffa23a', name: 'GOLDEN BRIDGE', place: 'RAMA VIII', thai: 'สะพานพระราม ๘',
     tagline: 'Over the river on the golden cable-stayed bridge' },
   { n: 5, id: 'victory', key: 'victory-v1', playable: false, css: '#3dff8a', name: 'VICTORY CIRCLE', place: 'VICTORY MONUMENT', thai: 'อนุสาวรีย์ชัยฯ',

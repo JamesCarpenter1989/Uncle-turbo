@@ -37,7 +37,7 @@ const LEAD = [[0, 4, 440], [0, 7, 523.25], [0, 10, 587.33], [1, 2, 659.25], [1, 
 export function createAudio() {
   let ctx = null, master = null, sfx = null, musicBus = null, noiseBuf = null, lastAt = -1, live = 0;
   let eng = null, sq = null, rush = null, rail = null;
-  let sound = true, musicVol = 0.6;
+  let sound = true, musicVol = 0.6, away = false;
   // music scheduler
   let mNext = 0, mStep = 0, mOn = false;
   // mp3 track (when one exists)
@@ -151,7 +151,7 @@ export function createAudio() {
           ctx = new AC();
           build();
         }
-        if (ctx.state === 'suspended') ctx.resume();
+        if (ctx.state === 'suspended' && !away) ctx.resume();
       } catch (e) { ctx = null; api.error = String(e && e.message || e); }
     },
     set(o) {
@@ -190,6 +190,19 @@ export function createAudio() {
       tone('sine', 110, 38, 0.22, 0.9 * k); hiss('lowpass', 900, 200, 0.7, 0.18, 0.7 * k);
       if (k > 0.6) hiss('bandpass', 3200, 1800, 2, 0.25, 0.16 * k, 0.02); // glass / tin rattle on the big ones
     },
+    /** A rival's tuk-tuk into the side of ours: tin on tin, then the thud. */
+    clank() {
+      calls.clank = (calls.clank || 0) + 1; if (!ok()) return;
+      tone('square', 1250, 420, 0.12, 0.22); tone('triangle', 2100, 900, 0.09, 0.16, 0.015);
+      hiss('bandpass', 2600, 1200, 3, 0.2, 0.5); tone('sine', 140, 48, 0.24, 0.8, 0.02);
+    },
+    /** The app went away (another app, a call, the screen off): everything stops. resume() from a tap brings it back. */
+    suspend() { away = true; try { if (ctx && ctx.state === 'running') ctx.suspend(); if (trackEl) trackEl.pause(); } catch (e) { /* ignore */ } },
+    resume() {
+      if (!away) return; away = false;
+      try { if (ctx && ctx.state === 'suspended') ctx.resume(); if (trackEl && mOn && sound && musicVol > 0) trackEl.play().catch(() => {}); } catch (e) { /* ignore */ }
+    },
+    get away() { return away; },
     whoosh() { calls.whoosh++; if (!ok()) return; hiss('bandpass', 260, 4200, 1.2, 0.9, 0.85, 0, sfx, 0.25); tone('sawtooth', 90, 520, 0.7, 0.16, 0, sfx, 0.2); },
     /** lub-dub. k = 1 pounding (boost) ... 0.5 slow and heavy (comedown). */
     heartbeat(k = 1) {

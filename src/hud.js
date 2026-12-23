@@ -102,25 +102,49 @@ export function createHud({ settings }) {
   };
   const _o = {};
 
-  // ---- popups ----
-  const live = [];
-  const push = (cls, th, en, pts, mult) => {
-    while (live.length >= 3) { const o = live.shift(); o.remove(); }
-    const d = document.createElement('div');
-    d.className = 'pop ' + cls;
-    const sp = document.createElement('span'); sp.textContent = th; d.appendChild(sp);
-    d.appendChild(document.createTextNode(en));
-    if (pts) { const b = document.createElement('b'); b.textContent = '+' + num(pts) + (mult > 1 ? ' x' + mult : ''); d.appendChild(b); }
-    d.addEventListener('animationend', () => { d.remove(); const i = live.indexOf(d); if (i >= 0) live.splice(i, 1); });
-    el.pops.appendChild(d); live.push(d);
-    return d;
+  // ---- popups (v1.0): a queue. Two on the screen at most, stacked at the upper left; a repeat of one that is showing (or
+  // waiting) is merged into it ("NEAR MISS ×3", the points added up); each lives about a second. ----
+  const POP = { max: 2, life: 1100, again: 850, queue: 4 };
+  const live = [], waiting = [];
+  const paint = (o) => {
+    const d = o.d; d.textContent = '';
+    const sp = document.createElement('span'); sp.textContent = o.th; d.appendChild(sp);
+    d.appendChild(document.createTextNode(o.en));
+    if (o.n > 1) { const u = document.createElement('u'); u.textContent = '×' + o.n; d.appendChild(u); }
+    if (o.pts) { const b = document.createElement('b'); b.textContent = '+' + num(o.pts) + (o.mult > 1 ? ' x' + o.mult : ''); d.appendChild(b); }
   };
+  const drop = (o) => {
+    clearTimeout(o.t); clearTimeout(o.t2); o.d.remove();
+    const i = live.indexOf(o); if (i >= 0) live.splice(i, 1);
+    while (live.length < POP.max && waiting.length) show(waiting.shift());
+  };
+  const arm = (o, ms) => { clearTimeout(o.t); o.t = setTimeout(() => { o.d.classList.add('out'); o.t2 = setTimeout(() => drop(o), 230); }, ms); };
+  const show = (o) => {
+    o.d = document.createElement('div'); o.d.className = 'pop ' + o.cls;
+    paint(o); el.pops.appendChild(o.d); live.push(o); arm(o, POP.life);
+  };
+  const push = (cls, th, en, pts, mult, key = cls + '|' + en) => {
+    const same = (q) => q.key === key;
+    let o = live.find((q) => same(q) && !q.d.classList.contains('out'));
+    if (o) { // on the screen already: count it in, and keep it a little longer
+      o.n++; o.pts += pts || 0; o.mult = Math.max(o.mult, mult || 1); o.en = en; paint(o);
+      o.d.classList.remove('again'); void o.d.offsetWidth; o.d.classList.add('again'); arm(o, POP.again);
+      return o;
+    }
+    o = waiting.find(same);
+    if (o) { o.n++; o.pts += pts || 0; o.mult = Math.max(o.mult, mult || 1); o.en = en; return o; }
+    o = { key, cls, th, en, pts: pts || 0, mult: mult || 1, n: 1, d: null, t: 0, t2: 0 };
+    if (live.length < POP.max) show(o);
+    else { waiting.push(o); if (waiting.length > POP.queue) waiting.shift(); } // (a long backlog is old news: the oldest goes)
+    return o;
+  };
+  const clearPops = () => { for (const o of live) { clearTimeout(o.t); clearTimeout(o.t2); o.d.remove(); } live.length = 0; waiting.length = 0; };
 
   const chip = (def, n, you) => {
     const d = document.createElement('div'); d.className = 'chip' + (you ? ' you' : ''); d.style.setProperty('--c', def.css);
     const b = document.createElement('b'); b.textContent = n; d.appendChild(b);
-    const t = document.createElement('span'); t.textContent = def.name + ' · ' + def.th; d.appendChild(t);
-    const s = document.createElement('small'); s.textContent = def.nick + ' · ' + (you ? 'YOU · คุณ' : def.tag); d.appendChild(s);
+    const t = document.createElement('span'); t.textContent = def.name; d.appendChild(t);
+    const s = document.createElement('small'); s.textContent = you ? 'YOU · คุณ' : def.th; d.appendChild(s);
     return d;
   };
   let vw = window.innerWidth, vh = window.innerHeight;
@@ -129,12 +153,12 @@ export function createHud({ settings }) {
   const shown = { pos: '', kmh: -1, t: '', p: -1, score: -1, mult: 0, count: -1, cp: -1, lbl: '', stunt: '', cls: '', ready: null, sp: -1, yb: -1, cb: -1 };
   let scoreShown = 0, stuntHold = 0;
   const api = {
-    el, cps, setTrack,
+    el, cps, setTrack, POP, get pops() { return { live: live.map((o) => o.d.textContent), waiting: waiting.length }; },
     reset(mode) {
-      for (const d of live) d.remove(); live.length = 0;
+      clearPops();
       scoreShown = 0; shown.score = -1; shown.cp = -1; shown.t = ''; shown.p = -1; shown.pos = ''; el.pos.textContent = '—';
       for (const t of tags) { t.on = false; t.line = null; t.d.classList.remove('on', 'say'); }
-      el.gridCard.classList.remove('show', 'dim'); el.lapBanner.classList.remove('show');
+      el.gridCard.classList.remove('show'); el.lapBanner.classList.remove('show');
       for (const c of cps) c.classList.remove('done');
       el.stunt.classList.remove('show'); shown.stunt = '';
       el.hint.textContent = settings.steer === 'halves' ? '◀ HOLD LEFT  ·  HOLD RIGHT ▶' : '◀ ▶ STEER · slide up to DRIFT · tap YABA to boost';
@@ -153,10 +177,11 @@ export function createHud({ settings }) {
         let en = n[1];
         if (e.kind === 'near') en = e.headOn ? 'HEAD-ON MISS!' : (e.close ? 'SUPER CLOSE!' : n[1]) + (e.cut ? ' + CUT UP' : '');
         if (e.secs) en += ' ' + e.secs.toFixed(1) + 's';
-        push(n[2], n[0], en, e.pts, e.mult);
+        push(n[2], n[0], en, e.pts, e.mult, e.secs ? e.kind + '|' + en : e.kind + (e.headOn ? '|h' : ''));
       } else if (e.type === 'pickup') push('pickup', 'เก็บยา!', 'YABA +1', 0, 1);
       else if (e.type === 'full') push('pickup', NAMES.full[0], NAMES.full[1], e.pts, e.mult);
-      else if (e.type === 'crash') push('crash', 'โอ๊ย!', e.lost ? 'CRASH · COMBO LOST' : 'CRASH', 0, 1);
+      else if (e.type === 'crash') push('crash', 'โอ๊ย!', e.lost ? 'CRASH · COMBO LOST' : 'CRASH', 0, 1, 'crash');
+      else if (e.type === 'rammed') push('red', 'โดนชน!', 'RAMMED!', 0, 1, 'rammed');
       else if (e.type === 'boostEnd') push('down', 'ยาหมด…', e.len > 3.2 ? 'BIG COMEDOWN' : 'COMEDOWN', 0, 1);
       else if (e.type === 'pos') push(e.d > 0 ? 'posup' : 'posdown', (e.d > 0 ? '+' : '−') + Math.abs(e.d) + (e.d > 0 ? ' แซง!' : ' โดนแซง!'), (e.d > 0 ? 'OVERTAKE' : 'OVERTAKEN') + ' · ' + ORDINAL[e.pos - 1], 0, 1);
       else if (e.type === 'text') push(e.cls || '', e.th || '', e.en || '', e.pts || 0, e.mult || 1);
@@ -168,17 +193,16 @@ export function createHud({ settings }) {
       b.lastChild.textContent = 'LAP ' + n + '  ' + fmtTime(t) + (rec ? '  ·  สถิติรอบ! BEST LAP' : '');
       b.classList.toggle('final', last && !done); b.classList.remove('show'); void b.offsetWidth; b.classList.add('show');
     },
-    /** The starting grid: order = [{ def, you }] from pole to last. Stays up through the countdown (dimmed), goes at the green. */
+    /** The starting grid: order = [{ def, you }] from pole to last. A compact list at the left; main.js takes it away before 3-2-1. */
     grid(order) {
       el.gridRow.textContent = '';
       order.forEach((o, i) => el.gridRow.appendChild(chip(o.def, i + 1, o.you)));
-      el.gridCard.classList.remove('dim'); el.gridCard.classList.add('show');
+      el.gridCard.classList.add('show');
     },
-    gridDim() { el.gridCard.classList.add('dim'); },
-    gridHide() { el.gridCard.classList.remove('show', 'dim'); },
+    gridHide() { el.gridCard.classList.remove('show'); },
     frame(dt, s) {
       if (s.mode === 'race') { const ps = s.pos ? s.pos + '/6' : '—'; if (ps !== shown.pos) { shown.pos = ps; el.pos.textContent = ps; } }
-      if (s.mode === 'race' && track.laps > 1) { const lp = Math.min(track.laps, (s.lap || 0) + 1) + '/' + track.laps; if (lp !== shown.lap) { shown.lap = lp; el.lap.textContent = lp; } } // lap races (stage 6b on)
+      if (s.mode === 'race' && track.laps > 1) { const lp = Math.max(1, Math.min(track.laps, (s.lap || 0) + 1)) + '/' + track.laps; if (lp !== shown.lap) { shown.lap = lp; el.lap.textContent = lp; } } // lap races (stage 6b on)
       for (let i = 0; i < tags.length; i++) { // name tags follow the rivals (rivals.js worked out where on the screen)
         const t = tags[i], g = t.r.tag;
         let on = g.show && (s.state === 'racing' || s.state === 'countdown' || s.state === 'finished');

@@ -1,9 +1,85 @@
 # ลุงเทอร์โบ · Uncle Turbo
 
 Neon tuk-tuk racing through real Bangkok streets at night, starring Somchai, a 50-year-old Chinatown uncle.
-Built with Three.js + Rapier, played in the browser (phone landscape + gamepad), deployed to GitHub Pages on every push to `main`.
+Built with Three.js + Rapier, played in the browser (phone landscape + gamepad), installable to the home screen,
+deployed to GitHub Pages on every push to `main`.
 
-## Status
+## v1.0 · playable, installable, three tracks
+
+**Play:** https://jamescarpenter1989.github.io/Uncle-turbo/ (phone in landscape, or a desktop browser; a gamepad works too).
+
+### How to play
+
+Tap the title, choose **RACE** (six tuk-tuks, a grid start, 3-2-1) or **FREE DRIVE** (no clock, no finish), then a track.
+The first time, a HOW TO PLAY card comes up; it is on the pause sheet afterwards.
+
+- **Steer** with the left thumb on the ◀ ▶ pad. **Slide the thumb up** into the DRIFT strip to drift while steering.
+- **GAS** and **BRAKE** (hold to reverse) are under the right thumb. With AUTO GAS on (the default) the tuk-tuk cruises by
+  itself and GAS is extra speed.
+- **YABA**: pick the pink pills off the road (three in the pocket at most) and tap the pill button for a boost… then
+  sit out the comedown (slow, woozy steering).
+- **Points**: near misses (overtake traffic close without touching), two wheels (corner hard: points per second), drifts,
+  running a red, clean sections, shoving a rival. Each bonus raises the **combo** (x2 … x8); a crash loses it.
+- **Shortcuts** are green on the minimap and under the progress bar: Soi Texas, Soi Rodeo, Soi Rambutan.
+- Rivals shove back: **โดนชน! RAMMED!** means one put its shoulder in.
+
+| | Touch | Keyboard | Gamepad |
+|---|---|---|---|
+| Steer | ◀ ▶ pad (or hold the screen's sides: a setting) | ← → or A D | left stick / d-pad |
+| Gas | GAS | ↑ or W | RT |
+| Brake / reverse | BRAKE | ↓ or S | LT |
+| Drift | slide up on the pad (or the DRIFT button) | Space | A |
+| Yaba | the pill button | Shift or E | X or RB |
+| Pause | II | P or Esc | Start |
+| Restart | pause sheet | R | pause sheet |
+| Menus | tap | arrows move, Enter / Space select, Esc back | d-pad / stick move, A select, B back |
+
+The game pauses itself (clock, physics and sound) when the app is left, a call comes in or the screen goes off, and
+waits for RESUME.
+
+### Tracks
+
+1. **Dragon Gold Run · Yaowarat** — Chinatown Gate to Saphan Han, the Soi Texas shortcut.
+2. **Skytrain Sprint · Sukhumvit** — Nana to Asok under the BTS: oncoming traffic, pillars to slalom, Soi Rodeo.
+3. **Monument Loop · Khao San** — a lap race round Democracy Monument and down the Khao San strip. **LAPS 1 / 2 / 3** on
+   its card (2 by default; 3 laps is about five minutes). Par scales with the laps and the best time, score and place are
+   kept per lap count; the best single lap is shared.
+4. Golden Bridge · Rama VIII and 5. Victory Circle · Victory Monument — **coming soon** (locked cards).
+
+### Settings (on the pause sheet, all saved)
+
+Steering (pad / hold sides) · auto gas · sound · music volume · rivals (easy / normal / hard) · quality (low / high / ultra;
+it steps down by itself if the phone cannot hold ~50 fps until you choose) · vibration · button size · button opacity.
+
+### Install to the home screen
+
+The game is a PWA (`manifest.json`, `sw.js`): installed, it opens full screen in landscape with its own icon, loads fast,
+and plays **offline** after the first visit (each track once it has been opened online, or straight away: every file is
+fetched in the background on the first visit).
+
+- **Android (Chrome, Edge, Samsung Internet):** an **INSTALL** button appears on the menu; or browser menu ⋮ → *Add to
+  Home screen* / *Install app*.
+- **iPhone / iPad (Safari):** Share → *Add to Home Screen*. (No install button there: Safari does not offer one. iOS also
+  refuses the fullscreen / landscape lock in a tab; the installed app is the way round it.)
+- **Desktop Chrome / Edge:** the install icon in the address bar, or the INSTALL button.
+
+A new deploy is picked up cleanly: the new version downloads in the background and takes over at the title screen or
+the next launch (never in the middle of a race).
+
+### For whoever works on it next
+
+- No build step. `sw.js` carries a version and the list of files to keep; **the Pages workflow writes both on every
+  deploy** (`node tools/build-sw.mjs "$GITHUB_SHA"`). Run `node tools/build-sw.mjs` by hand only to test the worker locally.
+  `?nosw` in the URL skips the worker.
+- Icons are drawn by `python3 tools/make_icons.py` (Pillow) into `icons/` and committed.
+- `src/ui.js`: the how-to card, the toast, the error screen ("Couldn't load" + RETRY when WebGL or the CDN fails), menu
+  navigation by keyboard / gamepad. `src/pwa.js`: the worker and the install button.
+- Popups are a queue in `hud.js` (`POP`: two on screen, upper left, repeats merge into "NEAR MISS ×3").
+- Adding a track: flip `playable` in `src/tracks/index.js` (and `lapChoice` / `lapDefault` / `lapBase` for a lap race
+  whose laps can be chosen); the "v1.0 · 3 tracks" label is in `index.html` (`#build`).
+- Debug: `window.__UT` (`__UT.noDraw = true` stops the drawing but not the game: the headless rig is slow).
+
+## Development history
 
 **Stage 6b · Monument Loop: Khao San, Ratchadamnoen Klang and Democracy Monument, the first LAP race**
 (`tracks/khaosan.js`, `districts/khaosan.js`, `districts/kstex.js`):

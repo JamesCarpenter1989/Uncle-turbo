@@ -32,26 +32,25 @@ export const YABA = {
 };
 
 export function createYaba(scene, track, traffic, player) {
-  const { main, soi } = track, mk = track.marks;
-  // ---- where the pills are: [path, s, lat, risky]. Yaowarat is one-way, so "risky" = on a lane line between the queues,
-  // in the middle of a junction box (cross traffic, red lights), hard by the kerb where things pull out, and down Soi Texas. ----
-  const spots = [
-    [main, track.sStart + 118, 0], [main, mk.soiTexas - 46, -3.5],
-    [soi, soi.len * 0.22, 0.9, 1], [soi, soi.len * 0.52, -1.0, 1], [soi, soi.len * 0.82, 0.6, 1],
-    [main, mk.soiTexas + 150, 3.5], [main, mk.plaengNam + 2, -1.75, 1], [main, mk.soiEnd - 118, 0, 1],
-    [main, mk.mangkon + 1, 1.75, 1], [main, mk.mangkon + 86, -5.0, 1], [main, mk.ratchawong + 1, 0, 1],
-    [main, mk.ratchawong + 66, 3.5], [main, track.sFinish - 60, -1.75, 1],
-  ];
+  const { main } = track, DODGE = track.desc.pillDodge ?? 3.5;
+  // ---- where the pills are (the track description): [road, where, metres across, risky]. On a one-way road "risky" = on a
+  // lane line between the queues, in the middle of a junction box (cross traffic, red lights), hard by the kerb where things
+  // pull out, and down a shortcut. On a two-way road: among the oncoming traffic, and between the pillars of the median. ----
+  const spots = track.desc.pills.map(([road, at, lat, risky]) => {
+    if (road === 'main') return [main, track.sOf(at), lat, risky, null];
+    const q = track.shortcuts[road];
+    return [q.path, q.path.len * at, lat, risky, q];
+  });
   const st = traffic && traffic.statics ? traffic.statics.get(main) : null;
   const blocked = (s, lat) => { // a parked vehicle or a stall there?
     if (!st) return false;
     for (let k = Math.floor((s - 8) / 20); k <= Math.floor((s + 8) / 20); k++) if (st[k]) for (const it of st[k]) if (Math.abs(it.s - s) < Math.max(it.back, it.front) + 1.6 && Math.abs(it.lat - lat) < it.hw + 0.9) return true;
     return false;
   };
-  const pills = spots.map(([path, s, lat, risky], i) => {
-    if (path === main && blocked(s, lat)) lat = blocked(s, 0) ? (lat > 0 ? lat - 3.5 : lat + 3.5) : 0;
+  const pills = spots.map(([path, s, lat, risky, q], i) => {
+    if (path === main && !track.opp && blocked(s, lat)) lat = blocked(s, 0) ? (lat > 0 ? lat - DODGE : lat + DODGE) : 0;
     const [x, z] = path.w(lat, s);
-    return { i, path, s, lat, x, z, ms: path === main ? s : track.sJ1 + (s / soi.len) * (track.sJ2 - track.sJ1), risky: !!risky, on: true, back: 0, ph: i * 1.7, pop: 0 };
+    return { i, path, s, lat, x, z, ms: path === main ? s : q.sIn + (s / path.len) * (q.sOut - q.sIn), risky: !!risky, on: true, back: 0, ph: i * 1.7, pop: 0 };
   });
 
   // ---- the pill: a two-tone capsule that glows, + a soft halo. 2 draw calls for all of them. ----
@@ -101,6 +100,12 @@ export function createYaba(scene, track, traffic, player) {
   let time = 0, beatT = 0, mode = 'race', steerLag = 0, steerT = 0;
   const api = {
     YABA, pills, mesh, halo, flame, lens: [lens, lens2],
+    /** Leaving this track: the pills off the road, the flame and the lenses off the tuk-tuk. */
+    dispose() {
+      scene.remove(mesh, halo); body.remove(flame, lens, lens2);
+      geo.dispose(); haloGeo.dispose(); flameGeo.dispose(); lens.geometry.dispose();
+      pillMat.dispose(); haloMat.dispose(); haloTex.dispose(); addMat.dispose(); lens.material.dispose(); mesh.dispose(); halo.dispose();
+    },
     count: YABA.startPills, state: 'off', left: 0, total: 1, boost: 0, down: 0, pulse: 0, debt: 0, used: 0, picked: 0,
     reset(m = 'race') {
       mode = m; api.count = YABA.startPills; api.state = 'off'; api.left = 0; api.boost = api.down = api.pulse = 0; api.debt = 0; api.used = 0; api.picked = 0;

@@ -22,31 +22,54 @@ const NAMES = {
   full: ['กระเป๋าเต็ม', 'POCKET FULL', 'pickup'], ram: ['ชนแหลก!', 'RAM', 'ram'],
 };
 
-export function createHud({ track, traffic, settings, yaba, score, rivals = null }) {
+export function createHud({ settings }) {
+  // (stage 6: what the HUD shows of a track is set by setTrack(): the HUD itself is made once)
+  let track = null, traffic = null, yaba = null, score = null, rivals = null;
+  let cps = [], lines = [], fin = { x: 0, z: 0 }, tags = [], desc = null, extraEls = [];
   const el = {};
   for (const id of ['timer', 'best', 'bestFree', 'pos', 'progFill', 'progDot', 'prog', 'score', 'combo', 'comboBar', 'comboFill', 'pops', 'stunt', 'kmh', 'speedFill', 'yabaFill', 'yabaLbl', 'pips', 'btnYaba', 'yabaN',
-    'fxBoost', 'fxDown', 'tags', 'gridCard', 'gridRow', 'finOrder', 'finTitle', 'finish', 'finTime', 'finScore', 'finBest', 'finBestScore', 'finBreak', 'pause', 'map', 'hint', 'records', 'trackName']) el[id] = $(id);
+    'fxBoost', 'fxDown', 'tags', 'gridCard', 'gridRow', 'finOrder', 'finTitle', 'finish', 'finTime', 'finScore', 'finBest', 'finBestScore', 'finBreak', 'pause', 'map', 'hint', 'records', 'trackName', 'lap', 'lapCell']) el[id] = $(id);
   const body = document.body;
-  // ---- progress bar: a tick per checkpoint, the Soi Texas stretch marked underneath, a chequered end ----
-  const cps = track.checkpoints.map((c) => {
-    const i = document.createElement('i'); i.style.left = ((c.s - track.sStart) / track.raceLen * 100).toFixed(2) + '%';
-    if (c.finish) i.className = 'fin';
-    el.prog.insertBefore(i, el.progDot); return i;
-  });
-  { const i = document.createElement('i'); i.className = 'soi'; i.title = 'Soi Texas';
-    i.style.left = ((track.sJ1 - track.sStart) / track.raceLen * 100).toFixed(2) + '%'; i.style.width = ((track.sJ2 - track.sJ1) / track.raceLen * 100).toFixed(2) + '%';
-    el.prog.insertBefore(i, el.progDot); }
   const pips = [...el.pips.children];
+  /** A new track (and the traffic, pills, score and rivals that go with it): the progress bar, the minimap, the name tags. */
+  const setTrack = (o) => {
+    ({ track, traffic, yaba, score, rivals } = o); desc = track.desc;
+    for (const e of extraEls) e.remove();
+    extraEls = [];
+    // ---- progress bar: a tick per checkpoint, each shortcut's stretch marked underneath, a chequered end ----
+    cps = track.checkpoints.map((c) => {
+      const i = document.createElement('i'); i.style.left = ((c.s - track.sStart) / track.raceLen * 100).toFixed(2) + '%';
+      if (c.finish) i.className = 'fin'; else if (c.line) i.className = 'lapline';
+      el.prog.insertBefore(i, el.progDot); extraEls.push(i); return i;
+    });
+    api.cps = cps;
+    for (let lap = 0; lap < track.laps; lap++) for (const q of track.shortcuts) {
+      const i = document.createElement('i'); i.className = 'soi'; i.title = q.def.label || q.path.name;
+      i.style.left = ((q.sIn - track.sStart + lap * track.lapLen) / track.raceLen * 100).toFixed(2) + '%'; i.style.width = ((q.sOut - q.sIn) / track.raceLen * 100).toFixed(2) + '%';
+      el.prog.insertBefore(i, el.progDot); extraEls.push(i);
+    }
+    body.classList.toggle('laps', track.laps > 1);
+    // ---- minimap lines ----
+    lines = track.paths.map((p) => {
+      const step = p.kind === 'ring' ? 2 : 6, pts = [];
+      for (let i = 0; i <= p.n; i += step) pts.push(p.px[i], p.pz[i]);
+      if ((p.n % step) !== 0) pts.push(p.px[p.n], p.pz[p.n]);
+      return { pts, kind: p.kind, w: p.kind === 'main' ? (track.opp ? 9 : 7) : p.kind === 'soi' ? 4 : p.kind === 'ring' ? 5 : 3.5 };
+    });
+    fin = track.main.at(track.sFinish, {});
+    // ---- a name tag over each rival (+ a speech bubble now and then), moved with transforms only ----
+    tags = rivals ? rivals.list.map((r) => {
+      const d = document.createElement('div'); d.className = 'tag'; d.style.setProperty('--c', r.def.css);
+      const b = document.createElement('b'); b.textContent = r.def.name; d.appendChild(b);
+      const say = document.createElement('i'); d.appendChild(say);
+      el.tags.appendChild(d); extraEls.push(d);
+      return { r, d, say, on: false, x: -1, y: -1, k: -1, line: null };
+    }) : [];
+    shown.lap = '';
+  };
 
-  // ---- minimap: heading-up, the route within ~150 m, Soi Texas in green, pills pink, traffic as small dots ----
+  // ---- minimap: heading-up, the route within ~150 m, shortcuts in green, pills pink, traffic as small dots ----
   const mc = el.map.getContext('2d'), MS = el.map.width, MR = 150, MK = MS / 2 / MR;
-  const lines = track.paths.map((p) => {
-    const step = p.kind === 'ring' ? 2 : 6, pts = [];
-    for (let i = 0; i <= p.n; i += step) pts.push(p.px[i], p.pz[i]);
-    if ((p.n % step) !== 0) pts.push(p.px[p.n], p.pz[p.n]);
-    return { pts, kind: p.kind, w: p.kind === 'main' ? 7 : p.kind === 'soi' ? 4 : p.kind === 'ring' ? 5 : 3.5 };
-  });
-  const fin = track.main.at(track.sFinish, {});
   const drawMap = (ctrl) => {
     const px = ctrl.x, pz = ctrl.z, h = ctrl.heading, c = Math.cos(h), s = Math.sin(h), R2 = (MR + 30) * (MR + 30);
     mc.setTransform(1, 0, 0, 1, 0, 0); mc.clearRect(0, 0, MS, MS);
@@ -93,14 +116,6 @@ export function createHud({ track, traffic, settings, yaba, score, rivals = null
     return d;
   };
 
-  // ---- STAGE 5: a name tag over each rival (+ a speech bubble now and then), moved with transforms only ----
-  const tags = rivals ? rivals.list.map((r) => {
-    const d = document.createElement('div'); d.className = 'tag'; d.style.setProperty('--c', r.def.css);
-    const b = document.createElement('b'); b.textContent = r.def.name; d.appendChild(b);
-    const say = document.createElement('i'); d.appendChild(say);
-    el.tags.appendChild(d);
-    return { r, d, say, on: false, x: -1, y: -1, k: -1, line: null };
-  }) : [];
   const chip = (def, n, you) => {
     const d = document.createElement('div'); d.className = 'chip' + (you ? ' you' : ''); d.style.setProperty('--c', def.css);
     const b = document.createElement('b'); b.textContent = n; d.appendChild(b);
@@ -114,7 +129,7 @@ export function createHud({ track, traffic, settings, yaba, score, rivals = null
   const shown = { pos: '', kmh: -1, t: '', p: -1, score: -1, mult: 0, count: -1, cp: -1, lbl: '', stunt: '', cls: '', ready: null, sp: -1, yb: -1, cb: -1 };
   let scoreShown = 0, stuntHold = 0;
   const api = {
-    el, cps,
+    el, cps, setTrack,
     reset(mode) {
       for (const d of live) d.remove(); live.length = 0;
       scoreShown = 0; shown.score = -1; shown.cp = -1; shown.t = ''; shown.p = -1; shown.pos = ''; el.pos.textContent = '—';
@@ -124,7 +139,7 @@ export function createHud({ track, traffic, settings, yaba, score, rivals = null
       el.stunt.classList.remove('show'); shown.stunt = '';
       el.hint.textContent = settings.steer === 'halves' ? '◀ HOLD LEFT  ·  HOLD RIGHT ▶' : '◀ ▶ STEER · slide up to DRIFT · tap YABA to boost';
       el.hint.classList.remove('gone');
-      el.trackName.textContent = mode === 'free' ? 'FREE DRIVE · YAOWARAT · เยาวราช' : 'DRAGON GOLD RUN · YAOWARAT';
+      el.trackName.textContent = mode === 'free' ? 'FREE DRIVE · ' + desc.place + ' · ' + desc.thai : desc.name + ' · ' + desc.place;
     },
     records(best, bestScore, bestFree, bestPos) {
       el.best.textContent = best ? fmtTime(best) : '—';
@@ -156,6 +171,7 @@ export function createHud({ track, traffic, settings, yaba, score, rivals = null
     gridHide() { el.gridCard.classList.remove('show', 'dim'); },
     frame(dt, s) {
       if (s.mode === 'race') { const ps = s.pos ? s.pos + '/6' : '—'; if (ps !== shown.pos) { shown.pos = ps; el.pos.textContent = ps; } }
+      if (s.mode === 'race' && track.laps > 1) { const lp = Math.min(track.laps, (s.lap || 0) + 1) + '/' + track.laps; if (lp !== shown.lap) { shown.lap = lp; el.lap.textContent = lp; } } // lap races (stage 6b on)
       for (let i = 0; i < tags.length; i++) { // name tags follow the rivals (rivals.js worked out where on the screen)
         const t = tags[i], g = t.r.tag;
         let on = g.show && (s.state === 'racing' || s.state === 'countdown' || s.state === 'finished');

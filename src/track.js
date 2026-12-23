@@ -1,6 +1,13 @@
-// track.js — STAGE 2: the Yaowarat route as data. No three.js / DOM in here, so it also runs headless in node.
+// track.js — the route as data, built from a TRACK DESCRIPTION (src/tracks/*.js, stage 6). No three.js / DOM in here, so it
+// also runs headless in node.
 //
-//   const track = buildTrack();
+//   const track = buildTrack(desc);
+//   track.desc                             the description it was built from (district dressing, traffic, pills, rivals...)
+//   track.shortcuts                        [{ path, sIn, sOut, side }] lanes that leave the main road and come back to it
+//   track.opp                              two-way roads: the main road the other way round (the oncoming carriageway's own
+//                                          road coordinates: s' = len - s, lat' = -lat). Not in track.paths: nothing locates on it.
+//   track.sOf(ref)                         ref = metres | { mark, off } | { z, off } | { start: off } | { finish: off } -> main-road metres
+//   track.laps / track.lapLen              lap races on a closed main road (stage 6b on): progress counts every lap
 //   track.main / .soi / .ring / .cross[]   paths (centre lines sampled every ~1 m)
 //   path.at(s) -> { x, z, h }              point + heading at `s` metres along the path
 //   path.w(lat, s) -> [x, z]               `lat` metres to the right of the centre line
@@ -11,10 +18,7 @@
 //   track.checkpoints                      [{ s }] in "main road metres"; both routes pass every one
 //
 // Axes: +X right, -Z forward at the start line (world origin). heading 0 = -Z, + = towards +X.
-// The shape: Odeon Circle + the Chinatown Gate, then Yaowarat's "dragon" west: a long belly to the left, back to
-// the right, and a last left-hander down to Saphan Han. Phadung Dao (Soi Texas) cuts straight across the belly.
-// Distances are compressed (the real road is ~1.5 km; this is ~1.4 km of driving), the order of things is real:
-// gate -> Soi Texas -> Plaeng Nam -> Mangkon -> Ratchawong -> Chakkrawat / Saphan Han.
+// (The shape of each route is described in its own file under src/tracks/.)
 
 export const wrapPi = (a) => { a = (a + Math.PI) % (Math.PI * 2); if (a < 0) a += Math.PI * 2; return a - Math.PI; };
 const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
@@ -110,43 +114,56 @@ class Path {
 }
 const _t = {}, _u = {};
 
-export function buildTrack() {
-  const defs = [];
-  // ---- Yaowarat Road: one-way, four lanes ----------------------------------------------------------------
-  defs.push({
-    name: 'yaowarat', kind: 'main', halfRoad: 7, sidewalk: 3, lanes: [-5.25, -1.75, 1.75, 5.25], prio: 0, oneWay: true, capStart: true, capEnd: true,
-    pts: [[0, 48], [0, 0], [0, -80], [-4, -160], [-24, -262], [-70, -380], [-118, -470], [-134, -545], [-122, -625], [-80, -720], [-30, -800],
-      [5, -870], [22, -950], [14, -1040], [-12, -1120], [-45, -1200], [-72, -1290], [-88, -1372]],
-  });
-  const main = new Path(defs[0], 0);
+export function buildTrack(desc) {
+  const RD = desc.roads, md = RD.main;
+  // ---- the main road ------------------------------------------------------------------------------------------
+  const main = new Path({ kind: 'main', prio: 0, ...md }, 0);
   const paths = [main];
   const add = (def) => { const p = new Path(def, paths.length); paths.push(p); return p; };
   const sOfZ = (zz) => { let b = 0, bd = 1e9; for (let i = 0; i <= main.n; i++) { const d = Math.abs(main.pz[i] - zz); if (d < bd) { bd = d; b = i; } } return b * main.ds; };
-  const sStart = sOfZ(0), sGate = sOfZ(-40), sFinish = sOfZ(-1290);
+  const race = desc.race, laps = main.closed ? Math.max(1, race.laps || 1) : 1;
+  const sStart = sOfZ(race.startZ), sFinish = main.closed ? sStart : sOfZ(race.finishZ);
+  const marks = {};
+  for (const k in desc.marks || {}) marks[k] = sOfZ(desc.marks[k]);
+  const sGate = marks.gate;
 
-  // ---- Odeon Circle: the roundabout the gate stands in ---------------------------------------------------------
-  const ring = add({ name: 'odeon', kind: 'ring', circle: { x: 0, z: -40, r: 14 }, halfRoad: 13, sidewalk: 3, lanes: [-6, 0, 6], prio: 1, oneWay: false });
+  // ---- a roundabout on the main road (Odeon Circle) -------------------------------------------------------------------
+  const ring = RD.ring ? add({ kind: 'ring', prio: 1, oneWay: false, ...RD.ring }) : null;
 
-  // ---- Phadung Dao / Soi Texas: the narrow seafood lane that cuts across the belly ----------------------------------
-  const sJ1 = sOfZ(-262), sJ2 = sOfZ(-826);
-  const j1 = main.at(sJ1, {}), j2 = main.at(sJ2, {});
-  const soi = add({
-    name: 'soi-texas', kind: 'soi', halfRoad: 3.4, sidewalk: 1.3, lanes: [0], prio: 2, oneWay: true,
-    pts: [[j1.x, j1.z], [2, -293], [12, -340], [14, -420], [10, -520], [2, -620], [-8, -700], [-10, -760], [j2.x, j2.z]],
+  // ---- shortcuts: narrow lanes that leave the main road and come back to it further on -----------------------------------
+  const shortcuts = (RD.shortcuts || []).map((d) => {
+    const sIn = sOfZ(d.fromZ), sOut = sOfZ(d.toZ), j1 = main.at(sIn, {}), j2 = main.at(sOut, {});
+    const { fromZ, toZ, pts, ...rest } = d;
+    const path = add({ kind: 'soi', prio: 2, oneWay: true, lanes: [0], ...rest, pts: [[j1.x, j1.z], ...pts, [j2.x, j2.z]] });
+    return { path, sIn, sOut, side: d.side || 1, def: d };
   });
+  const soi = shortcuts.length ? shortcuts[0].path : null, sJ1 = soi ? shortcuts[0].sIn : -1e9, sJ2 = soi ? shortcuts[0].sOut : -1e9;
 
   // ---- crossing roads: short, closed off by buildings after a block -----------------------------------------------
   const cross = [];
-  const crossAt = (name, zz, left, right, halfRoad) => {
+  const crossAt = (d) => {
+    const { name, z: zz, left, right, halfRoad } = d;
     const s = sOfZ(zz), o = main.at(s, {}), c = Math.cos(o.h), sn = Math.sin(o.h), pts = [];
     for (let l = -left; l <= right + 0.01; l += Math.max(10, (left + right) / 6)) pts.push([o.x + c * l, o.z + sn * l]);
-    const p = add({ name, kind: 'cross', halfRoad, sidewalk: 2.4, lanes: [-halfRoad / 2, halfRoad / 2], prio: 3, oneWay: false, capStart: left > 0, capEnd: right > 0, pts, sMain: s });
+    const p = add({ name, kind: 'cross', halfRoad, sidewalk: d.sidewalk ?? 2.4, lanes: [-halfRoad / 2, halfRoad / 2], prio: 3, oneWay: false, capStart: left > 0, capEnd: right > 0, pts, sMain: s, def: d });
     cross.push(p);
     return p;
   };
-  crossAt('plaeng-nam', -545, 78, 0, 4.6);
-  crossAt('mangkon', -912, 72, 72, 5);
-  crossAt('ratchawong', -1082, 84, 84, 6.4);
+  for (const d of RD.cross || []) crossAt(d);
+  cross.forEach((c) => { if (c.def.mark) marks[c.def.mark] = c.sMain; });
+  shortcuts.forEach((q) => { if (q.def.markIn) marks[q.def.markIn] = q.sIn; if (q.def.markOut) marks[q.def.markOut] = q.sOut; });
+  marks.finish = sFinish;
+  /** A place on the main road: metres | { mark, off } | { z, off } | { start: off } | { finish: off } | { cross: i, off } */
+  const sOf = (r) => (typeof r === 'number' ? r : r.mark !== undefined ? marks[r.mark] + (r.off || 0) : r.z !== undefined ? sOfZ(r.z) + (r.off || 0)
+    : r.start !== undefined ? sStart + r.start : r.finish !== undefined ? sFinish + r.finish : r.cross !== undefined ? cross[r.cross].sMain + (r.off || 0) : 0);
+
+  // ---- zebra crossings on the main road: before every junction, and wherever the description puts one (the traffic's red
+  // lights are the same list, in the same order: traffic.js) ----
+  const zebras = [];
+  for (const q of (desc.traffic && desc.traffic.crossings) || []) { if (q.cross === 'all') for (const c of cross) zebras.push(c.sMain - c.wall - 5); else zebras.push(sOf(q.at)); }
+
+  // ---- two-way main road: the oncoming carriageway has its own road coordinates (the same line, the other way round) ----
+  const opp = md.twoWay ? new Path({ ...md, kind: 'main', prio: 0, name: md.name + '-opp', pts: md.pts.slice().reverse() }, -1) : null;
 
   // ---- spatial hash of every sample -------------------------------------------------------------------------
   const CELL = 16, grid = new Map(), key = (i, j) => i * 4096 + j;
@@ -226,20 +243,35 @@ export function buildTrack() {
   };
 
   // ---- race: start, finish, checkpoints --------------------------------------------------------------------
-  const raceLen = sFinish - sStart;
-  /** "Main road metres" for a position on the main road or in Soi Texas (null anywhere else). */
-  const mainS = (loc) => (loc.path === main ? loc.s : loc.path === soi ? sJ1 + (loc.s / soi.len) * (sJ2 - sJ1) : null);
+  const lapLen = main.closed ? main.len : 0;
+  const raceLen = main.closed ? main.len * laps : sFinish - sStart;
+  const byPath = new Map(shortcuts.map((q) => [q.path, q]));
+  /** "Main road metres" for a position on the main road or in a shortcut (null anywhere else). */
+  const mainS = (loc) => {
+    if (loc.path === main) return loc.s;
+    const q = byPath.get(loc.path);
+    return q ? q.sIn + (loc.s / q.path.len) * (q.sOut - q.sIn) : null;
+  };
+  // checkpoints are in "race metres": metres from the start line along the main road, every lap counted
   const checkpoints = [];
-  for (let s = sStart + 90; s < sFinish - 40; s += (raceLen - 90) / 12) checkpoints.push({ s });
-  checkpoints.push({ s: sFinish, finish: true });
+  if (main.closed) {
+    const n = race.checkpoints || 8;
+    for (let lap = 0; lap < laps; lap++) for (let k = 1; k <= n; k++) checkpoints.push({ s: sStart + lap * lapLen + (k / n) * lapLen, lap, finish: lap === laps - 1 && k === n, line: k === n });
+  } else {
+    for (let s = sStart + 90; s < sFinish - 40; s += (raceLen - 90) / (race.checkpoints || 12)) checkpoints.push({ s });
+    checkpoints.push({ s: sFinish, finish: true });
+  }
+  const st0 = main.w(race.startLat || 0, sStart), startH = wrapPi(main.at(sStart, {}).h);
 
   return {
-    paths, main, ring, soi, cross, sStart, sGate, sFinish, sJ1, sJ2, raceLen,
-    soiLen: soi.len, mainBetween: sJ2 - sJ1,
+    desc, id: desc.id, paths, main, ring, soi, cross, shortcuts, opp, sStart, sGate, sFinish, sJ1, sJ2, raceLen, laps, lapLen, sOf, sOfZ,
+    zebras, soiLen: soi ? soi.len : 0, mainBetween: sJ2 - sJ1,
     near, inCorridor, locate, roadHeading, recoverSpot, mainS, checkpoints,
+    /** metres raced from the start line (lap races: `lap` = laps completed) */
+    raceS: (ms, lap = 0) => (main.closed ? lap * lapLen + ((ms - sStart) % lapLen + lapLen) % lapLen : ms - sStart),
     progress: (loc) => { const s = mainS(loc); return s === null ? null : clamp((s - sStart) / raceLen, 0, 1); },
-    start: { x: 0, z: 0, heading: 0 },
-    // landmarks, in "main road metres" (city.js themes the stretches between them)
-    marks: { gate: sGate, soiTexas: sJ1, plaengNam: cross[0].sMain, soiEnd: sJ2, mangkon: cross[1].sMain, ratchawong: cross[2].sMain, finish: sFinish },
+    start: race.start || { x: st0[0], z: st0[1], heading: startH },
+    // landmarks, in "main road metres" (the district dressing themes the stretches between them)
+    marks,
   };
 }

@@ -43,7 +43,8 @@ export function createProbes(renderer, scene, M, hooks) {
   const place = (x, y, z) => { cube.position.set(x, y, z); cube.updateMatrixWorld(true); };
 
   // fixed probe (also sets the CubeCamera up for this renderer's coordinate system)
-  const fx = hooks.fixedAt || [0, -64];
+  const fxAt = () => (typeof hooks.fixedAt === 'function' ? hooks.fixedAt() : hooks.fixedAt || [0, -64]);
+  const fx = fxAt();
   place(fx[0], 2.4, fx[1]);
   { const restore = hooks.before(); cube.update(renderer, scene); restore(); }
   const fixed = pm.fromCubemap(cubeRT.texture);
@@ -63,6 +64,15 @@ export function createProbes(renderer, scene, M, hooks) {
 
   return {
     fixed, cube,
+    /** STAGE 6: another track stands in the scene now: see its meshes, capture its street again. (x, z) = where the tuk-tuk is. */
+    refresh(x = 0, z = 0) {
+      scene.traverse((o) => { if (o.isLight || (o.isMesh && SEEN.test(o.name))) o.layers.enable(LAYER); });
+      const f = fxAt();
+      place(f[0], 2.4, f[1]);
+      { const restore = hooks.before(); cube.update(renderer, scene); restore(); }
+      pm.fromCubemap(cubeRT.texture, fixed);
+      if (every) snap(x, z);
+    },
     get live() { return every > 0; },
     /** n = re-render one cube face every n frames (0 = off: vehicles use the fixed probe). */
     setLive(n, x = 0, z = 0) {

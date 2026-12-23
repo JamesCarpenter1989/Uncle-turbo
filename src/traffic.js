@@ -45,15 +45,27 @@ const KIND = {
   bike: { v0: [10.5, 14], T: 0.55, a: 3.4, b: 4.5, s0: 1.0, lc: 0.08, latV: 2.8, rear: 0.5, hw: 0.36, horn: 'bike' },
   tuk: { v0: [11.5, 13.5], T: 0.7, a: 2.8, b: 4, s0: 1.3, lc: 0.12, latV: 2.2, rear: 0.55, hw: 0.72, horn: 'tuk' },
 };
-const BIKE_SLOTS = [-3.5, -1.75, 0, 1.75, 3.5];   // the inner lanes + the lane lines either side of them (where they filter)
 const KERB_BIAS = 0.55;       // the kerb lanes are for stopping: a mover only uses one when it really helps
 const PL_HW = 0.74, PL_HL = 1.65; // the tuk-tuk as an item
 const BUCKET = 20;
 const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
 
 export function buildTraffic(scene, tex, M, track, city, audio) {
-  const main = track.main, soi = track.soi, LANES = main.lanes, V = tex.veh.rects;
-  const S0 = track.sStart, END = main.len - 34;
+  const main = track.main, LANES = main.lanes, V = tex.veh.rects, TD = track.desc.traffic, LEN = main.len;
+  const S0 = track.sStart, END = main.len - (TD.endMargin ?? 34);
+  DENSITY.race = TD.density.race; DENSITY.free = TD.density.free; DENSITY.main = DENSITY.race;
+  // ---- the carriageways ("ways"): A = the main road the way the race goes. A two-way road has B as well: the oncoming
+  // side, in its OWN road coordinates (track.opp: the same line the other way round, s' = len - s, lat' = -lat), so every
+  // driver, whichever way it is going, sees lanes at the same offsets, a kerb on the same side and the road ahead as +s. ----
+  const mkWay = (path, mir) => ({
+    path, mir, lanes: LANES, bikeSlots: TD.bikeSlots, bikeCentres: new Set(TD.bikeCentres), kerbSlots: new Set(TD.kerbSlots), kerbSides: TD.kerbSides,
+    dyn: [], END, cr: [], forks: [], keep: [], busStops: [], n: 0, nAhead: 0, nBikes: 0, focus: 0, spawnCd: 0,
+    pl: { s: 0, lat: 0, hw: PL_HW, back: PL_HL, front: PL_HL, speed: 0, player: true, on: false },
+    endWall: { s: LEN - 9, lat: 0, hw: 30, bl: 0, bw: 30, back: 0, front: 0, speed: 0, wall: true }, // the road ends (Saphan Han)
+  });
+  const WA = mkWay(main, false), WB = track.opp ? mkWay(track.opp, true) : null, ways = WB ? [WA, WB] : [WA];
+  const wayOf = (p) => (p === main ? WA : WB && p === WB.path ? WB : null);
+  const DB = TD.opp || { race: 12, free: 16 }; // the oncoming side's own density
   const R = rng(2024);
   const rr = (a, b) => a + R() * (b - a);
   const models = buildModels(tex);
@@ -79,8 +91,11 @@ export function buildTraffic(scene, tex, M, track, city, audio) {
         const hx = ob.shape === 'cyl' ? ob.r : ob.hx ?? 0.3, hz = ob.shape === 'cyl' ? ob.r : ob.hz ?? 0.3;
         const el = ca * hx + sa * hz, es = sa * hx + ca * hz;
         if (Math.abs(r.lat) - el > p.halfRoad - 0.25) continue; // on the pavement
-        if (soft && p !== soi) continue;                           // tables and stools only matter to the soi's bikes
-        addStatic(p, { s: r.s, lat: r.lat, hw: el, back: es, front: es, speed: 0, fixed: true });
+        if (soft && p.kind !== 'soi') continue;                    // tables and stools only matter to the soi's bikes
+        if (WB && p === main) { // two-way: each side keeps its own list (the far side's in its own, mirrored, coordinates)
+          if (r.lat - el < 0) addStatic(main, { s: r.s, lat: r.lat, hw: el, back: es, front: es, speed: 0, fixed: true });
+          if (r.lat + el > 0) addStatic(WB.path, { s: LEN - r.s, lat: -r.lat, hw: el, back: es, front: es, speed: 0, fixed: true });
+        } else addStatic(p, { s: r.s, lat: r.lat, hw: el, back: es, front: es, speed: 0, fixed: true });
       }
     };
     for (const c of city.physics.chunks) for (const ob of c.statics) take(ob, false);
@@ -148,29 +163,28 @@ export function buildTraffic(scene, tex, M, track, city, audio) {
 
   // ---- parked at the kerb, all along the route (never across a junction mouth), as in stage 2 --------------------
   {
-    const parked = ['pink', 'bus', 'song', 'carSilver', 'green', 'song', 'carBlue', 'bus', 'green', 'carWhite', 'song', 'green', 'bus', 'pink'];
+    const PK = TD.parked, parked = PK.keys, PLAT = TD.parkLat;
     const RP = rng(2024);
-    for (let i = 0, s = S0 + 62; i < parked.length && s < track.sFinish - 30; i++, s += 78 + RP() * 40) {
+    /** Park one at the kerb of the main road. side = +1 / -1 in the race's own road coordinates (a two-way road: +1 = the far kerb, facing the other way). */
+    const park = (key, ss, side, hw) => {
+      const v = make(key, null), far = WB && side > 0;
+      Object.assign(v, { active: true, fixed: true, path: far ? WB.path : main, s: far ? LEN - ss : ss, lat: far ? -PLAT : side * PLAT, st: 'parked', y: 0 });
+      setPose(v);
+      v.hw = hw ?? Math.min(v.hw, key === 'bus' ? 1.3 : 0.95); // (the bounding box counts the mirrors)
+      addStatic(v.path, { s: v.s, lat: v.lat, hw: v.hw, back: v.back, front: v.front, speed: 0, fixed: true });
+    };
+    for (let i = 0, s = track.sOf(PK.from); i < parked.length && s < track.sOf(PK.to); i++, s += PK.step[0] + RP() * PK.step[1]) {
       const side = i % 2 ? -1 : 1;
       let ss = s;
-      for (let k = 0; k < 8 && (track.inCorridor(...main.w(side * 8, ss - 7), { except: main, margin: 3 }) || track.inCorridor(...main.w(side * 8, ss + 7), { except: main, margin: 3 })); k++) ss += 9;
-      const v = make(parked[i], null);
-      Object.assign(v, { active: true, fixed: true, path: main, s: ss, lat: side * 5.38, st: 'parked', y: 0 });
-      setPose(v);
-      v.hw = Math.min(v.hw, parked[i] === 'bus' ? 1.3 : 0.95); // (the bounding box counts the mirrors)
-      addStatic(main, { s: ss, lat: v.lat, hw: v.hw, back: v.back, front: v.front, speed: 0, fixed: true });
+      for (let k = 0; k < 8 && (track.inCorridor(...main.w(side * (main.halfRoad + 1), ss - 7), { except: main, margin: 3 }) || track.inCorridor(...main.w(side * (main.halfRoad + 1), ss + 7), { except: main, margin: 3 })); k++) ss += 9;
+      park(parked[i], ss, side);
     }
     // two more at the kerb by the start line (stage 3: the first stretch was bare)
-    for (const [key, s, side] of [['pink', S0 - 19, -1], ['song', S0 - 3, 1]]) {
-      const v = make(key, null);
-      Object.assign(v, { active: true, fixed: true, path: main, s, lat: side * 5.38, st: 'parked', y: 0 });
-      v.hw = 0.95; setPose(v);
-      addStatic(main, { s, lat: v.lat, hw: v.hw, back: v.back, front: v.front, speed: 0, fixed: true });
-    }
+    for (const [key, at, side] of PK.extra || []) park(key, track.sOf(at), side, 0.95);
     // round the edge of Odeon Circle: a taxi rank, a songthaew and the motorbike-taxi stand (stage 3: the circle was empty)
-    {
+    if (track.ring && PK.ring) {
       const ring = track.ring, c = ring.circle, out = Math.hypot(ring.w(1, 0)[0] - c.x, ring.w(1, 0)[1] - c.z) > c.r ? 1 : -1;
-      const rank = ['pink', 'green', 'bike', 'bike', 'bike', 'song', 'pink', 'carSilver', 'bike', 'bike', 'green', 'song'];
+      const rank = PK.ring;
       for (let i = 0, s = 3; i < rank.length && s < ring.len - 5; s += rank[i] === 'bike' ? 1.3 : 6.4) {
         const lat = out * (ring.halfRoad - (rank[i] === 'bike' ? 0.9 : 1.25)), [x, z] = ring.w(lat, s);
         if (track.inCorridor(x, z, { except: ring, margin: 4.5 })) { s += 3; continue; }
@@ -182,9 +196,9 @@ export function buildTraffic(scene, tex, M, track, city, audio) {
       }
     }
     // a couple parked just inside the crossing roads
-    track.cross.forEach((c, i) => {
+    if (PK.cross) track.cross.forEach((c, i) => {
       if (c.sMain === undefined) return;
-      const v = make(i % 2 ? 'green' : 'carWhite', null), rev = i % 2 === 1;
+      const v = make(PK.cross[i % 2], null), rev = i % 2 === 1;
       Object.assign(v, { active: true, fixed: true, path: c, s: c.capEnd ? c.len - 26 : 24, lat: (i % 2 ? -1 : 1) * (c.halfRoad - 1.05), dir: rev ? -1 : 1, st: 'parked', y: 0 });
       setPose(v);
       v.hw = 0.95;
@@ -192,14 +206,13 @@ export function buildTraffic(scene, tex, M, track, city, audio) {
     });
   }
   // ---- the drivers' pool ---------------------------------------------------------------------------------------
-  for (let i = 0; i < 18; i++) make('bike', 'bike');
-  for (let i = 0; i < 5; i++) { make('pink', 'taxi'); make('green', 'taxi'); }
-  for (let i = 0; i < 3; i++) { make('carSilver', 'car'); make('carWhite', 'car'); make('song', 'song'); }
-  for (let i = 0; i < 2; i++) make('carBlue', 'car');
-  for (let i = 0; i < 3; i++) make('bus', 'bus');
-  makeTuk({ body: 0x16a04a, roof: 0x0f7a38, seat: 0x26262c, led: 0x3dff8a, under: 0x3dff8a, trim: 0xffe14a, driver: 0xe8c020 });
-  makeTuk({ body: 0xe0a012, roof: 0xb87808, seat: 0x7a1420, led: 0xffd040, under: 0xff7a20, trim: 0xff3020, driver: 0xf0f0f0 });
-  makeTuk({ body: 0xc8202c, roof: 0x8a1018, seat: 0x1c1c22, led: 0xff5a8a, under: 0x6a5aff, trim: 0xf0f0f0, driver: 0x3a6ac2 });
+  for (const [n, ...row] of TD.pool) for (let i = 0; i < n; i++) for (const [key, kind] of row) make(key, kind);
+  const TUKS = [
+    { body: 0x16a04a, roof: 0x0f7a38, seat: 0x26262c, led: 0x3dff8a, under: 0x3dff8a, trim: 0xffe14a, driver: 0xe8c020 },
+    { body: 0xe0a012, roof: 0xb87808, seat: 0x7a1420, led: 0xffd040, under: 0xff7a20, trim: 0xff3020, driver: 0xf0f0f0 },
+    { body: 0xc8202c, roof: 0x8a1018, seat: 0x1c1c22, led: 0xff5a8a, under: 0x6a5aff, trim: 0xf0f0f0, driver: 0x3a6ac2 },
+  ];
+  for (let i = 0; i < (TD.tuks ?? 3); i++) makeTuk(TUKS[i % 3]);
 
   // ---- drawing -----------------------------------------------------------------------------------------------
   const group = new THREE.Group(); group.name = 'traffic'; scene.add(group);
@@ -359,7 +372,7 @@ export function buildTraffic(scene, tex, M, track, city, audio) {
   // =====================================================================================================
   const crossings = [];
   const mkCrossing = (zs, cycle, offset, c = null) => {
-    const X = { zs, cycle, t: offset, red: false, tr: 0, wall: { s: zs - 2.7, lat: 0, hw: 30, bl: 0, bw: 30, back: 0, front: 0, speed: 0, wall: true }, c, pedsOut: false, spawned: false, goDir: 0, busy: 0 };
+    const X = { zs, cycle, t: offset, red: false, tr: 0, wall: { s: zs - 2.7, lat: 0, hw: 30, bl: 0, bw: 30, back: 0, front: 0, speed: 0, wall: true }, c, pedsOut: false, spawned: false, goDir: 0, busy: 0, heavy: !!(c && c.def && c.def.heavy) };
     if (c) {
       // where the crossing road meets Yaowarat's centre line, measured along the crossing road
       const o = main.at(c.sMain, {}); let bi = 0, bd = 1e9;
@@ -367,21 +380,38 @@ export function buildTraffic(scene, tex, M, track, city, audio) {
       X.sX = bi * c.ds; X.left = X.sX > 30; X.right = c.len - X.sX > 30;
       X.box0 = X.wall.s + 0.4; X.box1 = c.sMain + c.halfRoad + 5;
     }
+    // the same crossing for each carriageway, in that carriageway's own metres: its stop line (a "wall" while it is red) and
+    // the stretch to keep clear (lo..hi). The oncoming side stops beyond the junction, at its own zebra (zsB).
+    if (WB) {
+      X.zsB = c ? c.sMain + c.wall + 5 : zs;
+      X.wallB = { s: LEN - X.zsB - 2.7, lat: 0, hw: 30, bl: 0, bw: 30, back: 0, front: 0, speed: 0, wall: true };
+      WB.cr.push({ X, wall: X.wallB, zs: LEN - X.zsB, hi: c ? LEN - (c.sMain - c.halfRoad - 5) : LEN - X.zsB });
+      if (c) X.box1 = X.zsB + 2.3; // (the box runs right up to the far stop line)
+    }
+    WA.cr.push({ X, wall: X.wall, zs, hi: c ? X.box1 : zs });
     crossings.push(X);
     return X;
   };
-  mkCrossing(track.marks.soiTexas - 16, 46, 20);
-  track.cross.forEach((c, i) => mkCrossing(c.sMain - c.wall - 5, 40, 8 + i * 13, c));
-  mkCrossing(track.marks.finish - 60, 44, 30);
-  const nearCrossing = (s, m) => { for (const X of crossings) if (s > X.zs - m && s < (X.c ? X.box1 : X.zs) + m) return true; return Math.abs(s - track.marks.soiTexas) < m + 8 || Math.abs(s - track.marks.soiEnd) < m + 8; };
+  for (const q of TD.crossings) {
+    if (q.cross === 'all') track.cross.forEach((c, i) => mkCrossing(c.sMain - c.wall - 5, c.def.cycle ?? q.cycle, q.t + i * (q.tStep || 0), c));
+    else mkCrossing(track.sOf(q.at), q.cycle, q.t);
+  }
+  for (const q of track.shortcuts) { WA.forks.push(q.sIn, q.sOut); if (WB) WB.forks.push(LEN - q.sIn, LEN - q.sOut); }
+  for (const k of TD.keepClear || []) { const s = track.sOf(k.at); WA.keep.push({ s, bus: k.bus, taxi: k.taxi }); if (WB) WB.keep.push({ s: LEN - s, bus: k.bus, taxi: k.taxi }); }
+  const nearCrossing = (W, s, m) => { for (const q of W.cr) if (s > q.zs - m && s < q.hi + m) return true; for (const f of W.forks) if (Math.abs(s - f) < m + 8) return true; return false; };
+  const keepClear = (W, s, k) => { for (const q of W.keep) if (Math.abs(s - q.s) < q[k]) return true; return false; };
 
   // bus stops: stretches of kerb with nothing standing in them and a clear run in (the right-hand kerb has fewer stalls)
   const busStops = [];
-  for (let s = S0 + 130; s < track.sFinish - 60; s += 6) {
-    if (busStops.length && s - busStops[busStops.length - 1].s < 230) continue;
-    if (nearCrossing(s, 30) || Math.abs(s - track.sGate) < 60) continue;
-    const side = bandFree(main, 5.4, 1.6, s - 72, s + 14) ? 1 : bandFree(main, -5.4, 1.6, s - 72, s + 14) ? -1 : 0;
-    if (side) busStops.push({ s, side });
+  for (const W of ways) {
+    const BS = TD.busStops, a = W.mir ? LEN - track.sOf(BS.to) : track.sOf(BS.from), b = W.mir ? LEN - track.sOf(BS.from) : track.sOf(BS.to);
+    for (let s = a; s < b; s += 6) {
+      if (W.busStops.length && s - W.busStops[W.busStops.length - 1].s < BS.gap) continue;
+      if (nearCrossing(W, s, 30) || keepClear(W, s, 'bus')) continue;
+      let side = 0;
+      for (const sd of W.kerbSides) if (!side && bandFree(W.path, sd * TD.kerbBand, 1.6, s - 72, s + 14)) side = sd;
+      if (side) { const bs = { s, side, W }; W.busStops.push(bs); busStops.push(bs); }
+    }
   }
   { // the stop signs: a pole and a blue plate on the kerb
     const cv = document.createElement('canvas'); cv.width = 128; cv.height = 128;
@@ -392,8 +422,9 @@ export function buildTraffic(scene, tex, M, track, city, audio) {
     const t = new THREE.CanvasTexture(cv); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 4;
     const plate = new THREE.InstancedMesh(new THREE.BoxGeometry(0.06, 0.8, 0.8), new THREE.MeshBasicMaterial({ map: t, color: 0xb0b0b8 }), Math.max(1, busStops.length));
     const pole = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.035, 0.035, 2.9, 6), new THREE.MeshBasicMaterial({ color: 0x565a66 }), Math.max(1, busStops.length));
+    plate.material.userData.own = pole.material.userData.own = true;
     busStops.forEach((b, i) => {
-      const o = main.at(b.s + 6, {}), [x, z] = main.w(b.side * 7.45, b.s + 6);
+      const o = b.W.path.at(b.s + 6, {}), [x, z] = b.W.path.w(b.side * TD.signLat, b.s + 6);
       m4.compose(pv.set(x, 2.75, z), q.setFromAxisAngle(up, -o.h + Math.PI / 2), sc.set(1, 1, 1)); plate.setMatrixAt(i, m4);
       m4.compose(pv.set(x, 1.45, z), q.identity(), sc.set(1, 1, 1)); pole.setMatrixAt(i, m4);
     });
@@ -405,19 +436,19 @@ export function buildTraffic(scene, tex, M, track, city, audio) {
   // =====================================================================================================
   // the drivers
   // =====================================================================================================
-  const dyn = [];                       // items on the main road this frame (movers, tuk-tuk, walls, crossing vehicles)
-  const plItem = { s: 0, lat: 0, hw: PL_HW, back: PL_HL, front: PL_HL, speed: 0, player: true, on: false };
+  const dyn = WA.dyn;                   // items on the main road this frame (movers, tuk-tuk, walls, crossing vehicles); WB.dyn = the oncoming side's
+  const plItem = WA.pl;
   const P = { x: 0, z: 0, vx: 0, vz: 0, on: false, sp: 0 }; // the tuk-tuk this frame
-  const endWall = { s: main.len - 9, lat: 0, hw: 30, bl: 0, bw: 30, back: 0, front: 0, speed: 0, wall: true }; // the road ends at Saphan Han
   let quiet = 0; // race start: nothing comes up from behind during the countdown
-  let focus = S0, lastMainI = Math.round(S0 / main.ds), time = 0, spawnCd = 0, soiOn = false, hornAt = -9, soiPedT = 4;
+  let focus = S0, lastMainI = Math.round(S0 / main.ds), time = 0, spawnCd = 0, hornAt = -9;
+  const sois = track.shortcuts.map((q) => ({ q, path: q.path, on: false, pedT: 4 }));
   const stats = { active: 0, main: 0, soi: 0, cross: 0, peds: 0, horns: 0, crashes: 0, lanechanges: 0, stops: 0, turns: 0, maxStill: 0, lights: 0 };
   let gapOut = 0, spOut = 0, whoOut = null;
 
   /** Nearest item ahead of v on the main road that overlaps the band lat +- hw. -> gapOut, spOut, whoOut */
   const lead = (v, lat, hw, mg) => {
     let gap = 1e9, sp = 0, who = null;
-    const s = v.s, f = v.front;
+    const s = v.s, f = v.front, dyn = v.way.dyn;
     for (let i = 0; i < dyn.length; i++) {
       const it = dyn[i], d = it.s - s;
       if (d <= 0 || d > 95 || it === v) continue;
@@ -427,8 +458,8 @@ export function buildTraffic(scene, tex, M, track, city, audio) {
       const g = d - it.back - f;
       if (g < gap) { gap = g; sp = it.speed; who = it; }
     }
-    const arr = statics.get(main);
-    for (let b = Math.floor(s / BUCKET), b1 = Math.floor((s + 75) / BUCKET); b <= b1; b++) {
+    const arr = statics.get(v.way.path);
+    if (arr) for (let b = Math.floor(s / BUCKET), b1 = Math.floor((s + 75) / BUCKET); b <= b1; b++) {
       const B = arr[b]; if (!B) continue;
       for (let i = 0; i < B.length; i++) {
         const it = B[i], d = it.s - s;
@@ -443,7 +474,7 @@ export function buildTraffic(scene, tex, M, track, city, audio) {
   };
   /** Room behind v in the band: true if whoever is coming up there need not brake hard. */
   const rearOK = (v, lat, hw, mg, k) => {
-    const s = v.s;
+    const s = v.s, dyn = v.way.dyn;
     for (let i = 0; i < dyn.length; i++) {
       const it = dyn[i], d = s - it.s;
       if (d < 0 || d > 45 || it === v || it.wall) continue;
@@ -456,7 +487,7 @@ export function buildTraffic(scene, tex, M, track, city, audio) {
   };
   /** Is anything beside v (bumper to bumper or closer) in the band? */
   const alongside = (v, lat, hw, mg) => {
-    const s = v.s;
+    const s = v.s, dyn = v.way.dyn;
     for (let i = 0; i < dyn.length; i++) {
       const it = dyn[i], d = it.s - s;
       if (it === v || it.wall || d > it.back + v.front + 0.7 || -d > it.front + v.back + 0.7) continue;
@@ -472,8 +503,8 @@ export function buildTraffic(scene, tex, M, track, city, audio) {
     const ss = K.s0 + v.s0x + Math.max(0, sp * K.T + (sp * (sp - lsp)) / (2 * Math.sqrt(K.a * K.b)));
     return clamp(K.a * (free - (ss / gap) ** 2), -9, K.a);
   };
-  const slotsOf = (v) => (v.kind === 'bike' ? BIKE_SLOTS : LANES);
-  const kerbBias = (v, j) => (v.kind === 'bike' ? (j === 1 || j === 3 ? 0.1 : 0) : j === 0 || j === 3 ? KERB_BIAS : 0);
+  const slotsOf = (v) => (v.kind === 'bike' ? WA.bikeSlots : LANES);
+  const kerbBias = (v, j) => (v.kind === 'bike' ? (WA.bikeCentres.has(j) ? 0.1 : 0) : WA.kerbSlots.has(j) ? KERB_BIAS : 0);
   const mgOf = (v) => (v.kind === 'bike' ? 0.08 : 0.22);
 
   const horn = (v, long = false) => {
@@ -501,10 +532,10 @@ export function buildTraffic(scene, tex, M, track, city, audio) {
       const j = i0 + d;
       if (j < 0 || j >= sl.length || (force && d !== force)) continue;
       const c = sl[j] + v.off, hc = (v.lat + c) / 2, hh = v.hw + Math.abs(c - v.lat) / 2; // hc +- hh = everything it sweeps across
-      if (alongside(v, hc, hh, mg) || !bandFree(main, c, v.hw + mg, v.s - v.back - 0.5, v.s + v.front + 1)) continue;
+      if (alongside(v, hc, hh, mg) || !bandFree(v.way.path, c, v.hw + mg, v.s - v.back - 0.5, v.s + v.front + 1)) continue;
       lead(v, c, v.hw, mg);
       if (gapOut < 1.2 + v.speed * 0.25) continue;
-      if (v.kind !== 'bike' && !force && (j === 0 || j === sl.length - 1) && gapOut < (v.jam > 3 ? 14 : 55)) continue; // kerb lane: only with a good clear run (or to get round a blockage)
+      if (v.kind !== 'bike' && !force && WA.kerbSlots.has(j) && gapOut < (v.jam > 3 ? 14 : 55)) continue; // kerb lane: only with a good clear run (or to get round a blockage)
       const a = idm(v, gapOut, spOut, v.cruise) - kerbBias(v, j);
       const need = force ? -99 : urgent ? -0.5 : v.jam > 6 && blockedByFixed ? -99 : K.lc + (g0 > 60 ? 0.6 : 0);
       if (a - a0 <= need && !(force && d === force)) continue;
@@ -550,6 +581,7 @@ export function buildTraffic(scene, tex, M, track, city, audio) {
       const dx = o.x - v.x, dz = o.z - v.z; if (dx * dx + dz * dz > (range + 8) * (range + 8)) continue;
       const f = dx * fx + dz * fz, l = dx * fz - dz * fx;
       if (f <= 0.5) continue;
+      if (WB && v.st === 'man' && o.way && o.way !== v.manWay && !o.man) continue; // (turning into one side of a two-way road: the other side's traffic passes behind it)
       // the other one's size across / along v's line of travel
       const co = Math.abs(Math.cos(o.yaw - v.yaw)), si = Math.abs(Math.sin(o.yaw - v.yaw)), hl = (o.front + o.back) / 2;
       if (o.path === v.path && o.dir !== v.dir && !o.man) continue; // oncoming on a two-way road: they pass
@@ -570,7 +602,7 @@ export function buildTraffic(scene, tex, M, track, city, audio) {
 
   const release = (v) => {
     v.active = false; v.path = null; v.st = 'off'; v.y = -40; v.vis = false; v.speed = 0; v.stop = null; v.turn = null; v.man = null; v.run = null;
-    v.go = false; v.route = null; v.jn = null; v.ind = 0; v.haz = false; v.brake = false; v.rev = false; v.still = 0; v.crashT = 0; v.pull = false; v.s0x = 0; v.ld = null; v.yawOff = 0; v.latV = 0;
+    v.way = null; v.go = false; v.route = null; v.jn = null; v.ind = 0; v.haz = false; v.brake = false; v.rev = false; v.still = 0; v.crashT = 0; v.pull = false; v.s0x = 0; v.ld = null; v.yawOff = 0; v.latV = 0;
   };
   const takeFree = (kinds) => {
     const k0 = Math.floor(R() * pool.length);
@@ -579,7 +611,7 @@ export function buildTraffic(scene, tex, M, track, city, audio) {
   };
   const wake = (v, path, s, lat, dir, st) => {
     const K = v.K;
-    Object.assign(v, { active: true, path, s, lat, latT: lat, dir, st, y: 0, cruise: rr(K.v0[0], K.v0[1]), odo: R() * 3, think: R() * 0.6, stopT: rr(6, 40), hornCd: rr(0, 2), crashCd: 0, still: 0, jam: 0, freeze: 0, revCd: 0, timer: 0 });
+    Object.assign(v, { active: true, path, way: wayOf(path), s, lat, latT: lat, dir, st, y: 0, cruise: rr(K.v0[0], K.v0[1]), odo: R() * 3, think: R() * 0.6, stopT: rr(6, 40), hornCd: rr(0, 2), crashCd: 0, still: 0, jam: 0, freeze: 0, revCd: 0, timer: 0 });
     v.speed = v.cruise * 0.85;
     setPose(v);
     // (the physics body jumps to it: it has moved more than 4 m)
@@ -587,19 +619,20 @@ export function buildTraffic(scene, tex, M, track, city, audio) {
   /** Put a mover on the main road at s if there is a free slot there. */
   const NOT_BIKES = ['taxi', 'car', 'song', 'bus', 'tuk'];
   let nBikes = 0;
-  const spawnMain = (s) => {
+  const SP_BIKE = TD.spawn.bike, SP_CAR = TD.spawn.car, SP_CAR2 = SP_CAR.slice().reverse(), BIKES_MAX = TD.bikesMax ?? 12;
+  const spawnMain = (s, W = WA) => {
     let v = takeFree(null);
-    if (v && v.kind === 'bike' && nBikes >= 12) v = takeFree(NOT_BIKES); // (some bikes are kept back for the soi and the side roads)
+    if (v && v.kind === 'bike' && nBikes >= BIKES_MAX) v = takeFree(NOT_BIKES); // (some bikes are kept back for the soi and the side roads)
     if (!v) return false;
-    const sl = slotsOf(v), bike = v.kind === 'bike';
-    const order = bike ? [2, 0, 4, 1, 3] : R() < 0.5 ? [1, 2] : [2, 1];
+    const sl = slotsOf(v), bike = v.kind === 'bike', dyn = W.dyn;
+    const order = bike ? SP_BIKE.slice() : R() < 0.5 ? SP_CAR : SP_CAR2;
     if (bike && R() < 0.5) order.reverse();
     v.off = bike ? rr(-0.06, 0.06) : rr(-0.13, 0.13);
     for (const j of order) {
-      const lat = sl[j] + v.off; let ok = bandFree(main, lat, v.hw + 0.2, s - v.back - 4, s + v.front + 30);
-      for (let i = 0; ok && i < dyn.length; i++) { const it = dyn[i]; if (Math.abs(it.s - s) < 9 + it.speed * 0.7 + v.front && Math.abs(it.bl - lat) < it.bw + v.hw + 0.3) ok = false; }
+      const lat = sl[j] + v.off; let ok = bandFree(W.path, lat, v.hw + 0.2, s - v.back - 4, s + v.front + 30);
+      for (let i = 0; ok && i < dyn.length; i++) { const it = dyn[i]; if (Math.abs(it.s - s) < 9 + (W.mir ? Math.abs(it.speed) : it.speed) * 0.7 + v.front && Math.abs(it.bl - lat) < it.bw + v.hw + 0.3) ok = false; }
       if (!ok) continue;
-      wake(v, main, s, lat, 1, 'drive'); v.slot = j; v.bl = lat; v.bw = v.hw; if (bike) nBikes++;
+      wake(v, W.path, s, lat, 1, 'drive'); v.slot = j; v.bl = lat; v.bw = v.hw; if (bike) nBikes++;
       dyn.push(v);
       return true;
     }
@@ -608,27 +641,28 @@ export function buildTraffic(scene, tex, M, track, city, audio) {
 
   // ---- one driver on the main road -------------------------------------------------------------------------
   const driveMain = (v, dt) => {
-    const K = v.K, sl = slotsOf(v), mg = mgOf(v);
+    const K = v.K, sl = slotsOf(v), mg = mgOf(v), W = v.way, main = W.path, dyn = W.dyn, plItem = W.pl, END = W.END;
     v.hornCd -= dt; v.crashCd -= dt; if (v.revCd > 0) v.revCd -= dt;
     // -- things it wants to do: stop at the kerb, call at a bus stop, turn off
     if (v.st === 'drive' && !v.stop && !v.turn) {
       if (v.kind === 'bus') {
-        for (const b of busStops) if (b !== v.lastStop && b.s - v.s > 30 && b.s - v.s < 76) {
-          if (bandFree(main, b.side * 5.4, v.hw + 0.3, v.s + 8, b.s + 12)) v.stop = { s: b.s, side: b.side, dwell: rr(4.5, 6.5), haz: false, bus: b }; else v.lastStop = b; // (something parked on the way in: next stop)
+        for (const b of W.busStops) if (b !== v.lastStop && b.s - v.s > 30 && b.s - v.s < 76) {
+          if (bandFree(main, b.side * TD.kerbBand, v.hw + 0.3, v.s + 8, b.s + 12)) v.stop = { s: b.s, side: b.side, dwell: rr(4.5, 6.5), haz: false, bus: b }; else v.lastStop = b; // (something parked on the way in: next stop)
           break;
         }
       } else if ((v.kind === 'taxi' || v.kind === 'song') && (v.stopT -= dt) <= 0) {
         const sT = v.s + rr(34, 46), side = v.lat < 0 ? -1 : 1;
-        if (sT < END - 40 && !nearCrossing(sT, 24) && Math.abs(sT - track.sGate) > 50 && bandFree(main, side * 5.4, v.hw + 0.3, v.s + 6, sT + 14)) v.stop = { s: sT, side, dwell: v.kind === 'taxi' ? rr(3.5, 6) : rr(2.8, 4), haz: v.kind === 'taxi', drop: R() < 0.7 };
+        if (sT < END - 40 && !nearCrossing(W, sT, 24) && !keepClear(W, sT, 'taxi') && bandFree(main, side * TD.kerbBand, v.hw + 0.3, v.s + 6, sT + 14)) v.stop = { s: sT, side, dwell: v.kind === 'taxi' ? rr(3.5, 6) : rr(2.8, 4), haz: v.kind === 'taxi', drop: R() < 0.7 };
         else v.stopT = 2.5;
       }
-      if (!v.stop && v.kind !== 'bus' && v.jn !== undefined) {
+      if (!v.stop && v.kind !== 'bus' && v.jn !== undefined && !W.mir) {
         // turning off at the next junction? (decided once per junction, from the lane it is already in)
         for (const X of crossings) {
           if (!X.c || v.jn === X || X.c.sMain - v.s < 55 || X.c.sMain - v.s > 95) continue;
           v.jn = X;
           const left = v.lat < 0;
-          if (R() < 0.2 && (left ? X.left : X.right) && bandFree(main, left ? -5.3 : 5.3, v.hw + 0.3, v.s + 8, X.c.sMain)) v.turn = { X, dir: left ? -1 : 1 };
+          if (WB && !left) continue; // (a two-way road: nobody turns right across the oncoming side)
+          if (R() < 0.2 && (left ? X.left : X.right) && bandFree(main, left ? -TD.turnBand : TD.turnBand, v.hw + 0.3, v.s + 8, X.c.sMain)) v.turn = { X, dir: left ? -1 : 1 };
         }
       }
     }
@@ -664,7 +698,7 @@ export function buildTraffic(scene, tex, M, track, city, audio) {
         if (d < -4 || (d < 7 && v.slot !== k) || v.still > 4) { v.stop = null; v.stopT = rr(8, 20); } // missed it / cannot get there
         else {
           if (v.slot === k || d < 16) { const g = d + K.s0 - 0.3; if (g < gap) { gap = Math.max(0.06, g); lsp = 0; } }
-          if (v.slot === k) v.latT = v.stop.side * (v.kind === 'bus' ? 5.55 : 5.75) ;
+          if (v.slot === k) v.latT = v.stop.side * (v.kind === 'bus' ? TD.stopLat.bus : TD.stopLat.taxi);
           if (v.speed < 0.3 && d < 2.5 && Math.abs(v.lat - v.latT) < 0.5) {
             v.st = 'stopped'; v.timer = v.stop.dwell; v.haz = v.stop.haz; stats.stops++;
             if (v.stop.bus) v.lastStop = v.stop.bus;
@@ -683,7 +717,8 @@ export function buildTraffic(scene, tex, M, track, city, audio) {
         else if (d <= 0) {
           const latC = -v.turn.dir * c.halfRoad / 2, a = main.w(v.lat, v.s), b = main.w(v.lat, sLine), sC = X.sX + v.turn.dir * 9, e = c.w(latC, sC), dir = v.turn.dir;
           stats.turns++;
-          startMan(v, a[0], a[1], b[0], b[1], e[0], e[1], (w) => { w.path = c; w.s = sC; w.lat = w.latT = latC; w.dir = dir; w.st = 'leave'; w.turn = null; w.ind = 0; w.cruise = Math.min(w.cruise, 7.5); });
+          v.manWay = W;
+          startMan(v, a[0], a[1], b[0], b[1], e[0], e[1], (w) => { w.path = c; w.way = null; w.s = sC; w.lat = w.latT = latC; w.dir = dir; w.st = 'leave'; w.turn = null; w.ind = 0; w.cruise = Math.min(w.cruise, 7.5); });
           return;
         }
       }
@@ -725,7 +760,7 @@ export function buildTraffic(scene, tex, M, track, city, audio) {
 
   // ---- a driver on a side road (Soi Texas, a crossing road) ------------------------------------------------
   const sideDodge = (v) => {
-    const p = v.path, base = -v.dir * (p === soi ? 0.95 : p.halfRoad / 2), lim = p.halfRoad - v.hw - 0.25;
+    const p = v.path, base = -v.dir * (p.kind === 'soi' ? 0.95 : p.halfRoad / 2), lim = p.halfRoad - v.hw - 0.25;
     const a = v.dir > 0 ? v.s - 1 : v.s - 10 - v.speed, b = v.dir > 0 ? v.s + 10 + v.speed : v.s + 1;
     for (const o of [0, 0.45, -0.7, -1.4, -2.1]) { // (o > 0 = towards the middle; never over it: the other half is for whoever comes the other way)
       const c = clamp(base + v.dir * o, -lim, lim);
@@ -742,8 +777,8 @@ export function buildTraffic(scene, tex, M, track, city, audio) {
     v.ld = who;
     let want = v.cruise;
     // people wandering across the soi
-    if (p === soi) for (const pd of peds) {
-      if (!pd.active || pd.path !== soi || pd.wait > 0) continue;
+    if (p.kind === 'soi') for (const pd of peds) {
+      if (!pd.active || pd.path !== p || pd.wait > 0) continue;
       const d = (pd.it.s - v.s) * v.dir;
       if (d > 0 && d < 30 && Math.abs(pd.it.lat - v.lat) < pd.it.hw + v.hw) { const g = d - 0.9 - v.front; if (g < gap) { gap = g; lsp = 0; } }
     }
@@ -768,8 +803,9 @@ export function buildTraffic(scene, tex, M, track, city, audio) {
         want = Math.min(want, 6.5);
         if (v.route.turn && d <= 0.3) {
           const lane = v.dir > 0 ? LANES[1] : LANES[2], sLine = X.c.sMain - v.lat, a = [v.x, v.z], b = main.w(lane, sLine), e = main.w(lane, sLine + 10);
-          stats.turns++; v.ind = v.dir > 0 ? -1 : 1;
-          startMan(v, a[0], a[1], b[0], b[1], e[0], e[1], (w) => { w.path = main; w.s = sLine + 10; w.lat = w.latT = lane; w.dir = 1; w.slot = w.kind === 'bike' ? (lane < 0 ? 1 : 3) : lane < 0 ? 1 : 2; w.off = 0; w.bl = lane; w.bw = w.hw; w.st = 'drive'; w.route = null; w.go = false; w.ind = 0; w.jn = X; w.cruise = rr(K.v0[0], K.v0[1]); });
+          stats.turns++; v.ind = v.dir > 0 ? -1 : 1; v.manWay = WA;
+          const nearest = (sl) => { let k = 0; for (let i = 1; i < sl.length; i++) if (Math.abs(sl[i] - lane) < Math.abs(sl[k] - lane)) k = i; return k; };
+          startMan(v, a[0], a[1], b[0], b[1], e[0], e[1], (w) => { w.path = main; w.way = WA; w.s = sLine + 10; w.lat = w.latT = lane; w.dir = 1; w.slot = nearest(slotsOf(w)); w.off = 0; w.bl = lane; w.bw = w.hw; w.st = 'drive'; w.route = null; w.go = false; w.ind = 0; w.jn = X; w.cruise = rr(K.v0[0], K.v0[1]); });
           return;
         }
         if ((v.s - X.sX) * v.dir > main.halfRoad + 2) { v.st = 'leave'; v.go = false; }
@@ -801,6 +837,15 @@ export function buildTraffic(scene, tex, M, track, city, audio) {
       if (it.player) { if (it.s > X.wall.s - Math.max(6, it.speed * 1.3) && it.s < X.box1 && Math.abs(it.speed) > 1.5) return false; continue; }
       if (it.s + it.front > X.box0 - (it.run === X.wall ? it.speed * 2 + 4 : 0) && it.s - it.back < X.box1) return false;
     }
+    if (WB) { // the oncoming side, in its own metres: the box is LEN - box1 .. LEN - box0
+      const b0 = LEN - X.box1, b1 = LEN - X.box0, d = WB.dyn;
+      for (let i = 0; i < d.length; i++) {
+        const it = d[i];
+        if (it.wall || it.cross) continue;
+        if (it.player) { if (it.s > b0 - Math.max(6, Math.abs(it.speed) * 1.3) && it.s < b1 && Math.abs(it.speed) > 1.5) return false; continue; }
+        if (it.s + it.front > b0 - (it.run === X.wallB ? it.speed * 2 + 4 : 0) && it.s - it.back < b1) return false;
+      }
+    }
     return true;
   };
 
@@ -817,19 +862,19 @@ export function buildTraffic(scene, tex, M, track, city, audio) {
           X.spawned = true;
           for (const dir of [1, -1]) {
             if (dir > 0 ? !X.left : !X.right) continue;
-            for (let n = R() < 0.25 ? 0 : R() < 0.55 ? 1 : 2, i = 0; i < n; i++) {
+            for (let n = X.heavy ? 2 + Math.floor(R() * 3) : R() < 0.25 ? 0 : R() < 0.55 ? 1 : 2, i = 0; i < n; i++) {
               const v = takeFree([CROSS_KINDS[Math.floor(R() * CROSS_KINDS.length)]]); if (!v) break;
               const c = X.c, s = dir > 0 ? 7 + i * 9 : c.len - 7 - i * 9;
               wake(v, c, s, -dir * c.halfRoad / 2, dir, 'cross');
               v.cruise = Math.min(v.cruise, rr(6, 8)); v.speed = 3; v.off = 0;
-              v.route = { X, turn: (dir > 0 ? !X.right : !X.left) || R() < 0.45 }; v.go = false; v.why = '';
+              v.route = { X, turn: (dir > 0 ? !X.right : !X.left) || R() < (X.heavy ? 0.25 : 0.45) }; v.go = false; v.why = '';
             }
           }
         }
         if (X.t >= X.cycle) {
           X.red = true; X.tr = 0; X.pedsOut = false; X.spawned = false;
           // a driver too close to stop comfortably goes through (and the cross traffic waits for it)
-          for (const v of pool) if (v.active && v.path === main) { const d = X.wall.s - v.s - v.front; v.run = d > -8 && d < (v.speed * v.speed) / 9 ? X.wall : v.run === X.wall ? null : v.run; }
+          for (const v of pool) if (v.active && v.way) { const w = v.way.mir ? X.wallB : X.wall, d = w.s - v.s - v.front; v.run = d > -8 && d < (v.speed * v.speed) / 9 ? w : v.run === w ? null : v.run; }
         }
       } else {
         X.tr += dt;
@@ -848,24 +893,24 @@ export function buildTraffic(scene, tex, M, track, city, audio) {
         if (!busy) X.goDir = 0; // the box is empty: the other approach may go
         if (waiting && X.tr < 16) busy = true; // (the rest of the queue gets its turn)
         busy = busy || pedsOnRoad(X) || X.busy > 0;
-        if ((X.tr > 7.6 && !busy) || X.tr > 23) { X.red = false; X.t = 0; for (const v of pool) if (v.run === X.wall) v.run = null; }
+        if ((X.tr > (X.heavy ? 11 : 7.6) && !busy) || X.tr > 23) { X.red = false; X.t = 0; for (const v of pool) if (v.run === X.wall || (WB && v.run === X.wallB)) v.run = null; }
       }
     }
   };
-  const updateSoi = (dt, pl) => {
-    const ms = pl.ms, want = ms !== null && ms > track.sJ1 - 170 && ms < track.sJ2 + 170;
+  const updateSoi = (dt, pl, Q) => {
+    const soi = Q.path, soiOn = Q.on, ms = pl.ms, want = ms !== null && ms > Q.q.sIn - 170 && ms < Q.q.sOut + 170;
     if (want && !soiOn) {
-      for (let i = 0; i < 4; i++) {
+      for (let i = 0; i < (TD.soiBikes ?? 4); i++) {
         const v = takeFree(['bike']); if (!v) break;
         const dir = i === 2 ? -1 : 1;
         wake(v, soi, 40 + i * (soi.len - 80) / 3.4 + rr(0, 20), -dir * 0.95, dir, 'soi');
         v.cruise = rr(3.2, 5.2); v.speed = v.cruise; v.off = 0;
       }
-      soiOn = true;
-    } else if (!want && soiOn) { for (const v of pool) if (v.active && v.path === soi) release(v); soiOn = false; }
+      Q.on = true;
+    } else if (!want && soiOn) { for (const v of pool) if (v.active && v.path === soi) release(v); Q.on = false; }
     // someone crosses the lane now and then, ahead of the tuk-tuk if it is in there
-    if (want && (soiPedT -= dt) <= 0) {
-      soiPedT = rr(2.2, 5);
+    if (want && TD.soiPeds !== false && (Q.pedT -= dt) <= 0) {
+      Q.pedT = rr(2.2, 5);
       const inSoi = pl.path === soi, s = clamp(inSoi ? pl.s + rr(22, 60) : rr(30, soi.len - 30), 26, soi.len - 26), side = R() < 0.5 ? -1 : 1;
       if (!track.inCorridor(...soi.w(0, s), { except: soi, margin: 3 })) {
         const a = soi.w(side * (soi.wall - 0.3), s), b = soi.w(-side * (soi.wall - 0.3), s + rr(-3, 3));
@@ -890,21 +935,24 @@ export function buildTraffic(scene, tex, M, track, city, audio) {
     time += dt; quiet -= dt;
     // the tuk-tuk: where it is, and where along Yaowarat (also when it is on another road inside Yaowarat's corridor)
     P.on = !!(pl && pl.active) && !api.blind; /* (api.blind: the test rig's way of making every driver ignore the tuk-tuk) */ P.x = pl ? pl.x : 0; P.z = pl ? pl.z : 0; P.vx = pl ? pl.vx : 0; P.vz = pl ? pl.vz : 0; P.h = pl ? pl.heading : 0;
-    plItem.on = false;
+    plItem.on = false; if (WB) WB.pl.on = false;
     if (pl) {
       if (pl.ms !== null && pl.ms !== undefined) focus = pl.ms;
       if (P.on) {
         let s, lat, ok = false;
         if (pl.path === main) { s = pl.s; lat = pl.lat; ok = pl.inside; lastMainI = Math.round(s / main.ds); }
-        else if (pl.path !== soi || pl.s < 26 || pl.s > soi.len - 26) {
+        else if (pl.path.kind !== 'soi' || pl.s < 26 || pl.s > pl.path.len - 26) {
           let r = projMain(P.x, P.z, lastMainI, 16);
           if (r.d > 12) { let bi = 0, bd = 1e18; for (let i = 0; i <= main.n; i += 6) { const d = (main.px[i] - P.x) ** 2 + (main.pz[i] - P.z) ** 2; if (d < bd) { bd = d; bi = i; } } r = projMain(P.x, P.z, bi, 6); }
           s = r.s; lat = r.lat; ok = Math.abs(lat) < main.halfRoad + 1.2 && r.over < 0.5; if (r.d < 12) lastMainI = Math.round(s / main.ds);
         }
         if (ok) {
           const o = main.at(s, _o), fx = Math.sin(o.h), fz = -Math.cos(o.h), dh = Math.abs(Math.sin(P.h - o.h));
-          plItem.on = true; plItem.s = s; plItem.lat = lat; plItem.speed = P.vx * fx + P.vz * fz;
+          plItem.on = !WB || lat < PL_HW + 0.3; plItem.s = s; plItem.lat = lat; plItem.speed = P.vx * fx + P.vz * fz;
           plItem.bl = lat; plItem.hw = plItem.bw = PL_HW + dh * 0.9; plItem.back = plItem.front = PL_HL - dh * 0.9;
+          if (WB && lat > -PL_HW - 0.3) { // on (or half on) the oncoming side: over there the tuk-tuk is something coming the wrong way
+            const q = WB.pl; q.on = true; q.s = LEN - s; q.lat = q.bl = -lat; q.speed = -plItem.speed; q.hw = q.bw = plItem.hw; q.back = q.front = plItem.back;
+          }
         }
       }
     }
@@ -912,14 +960,20 @@ export function buildTraffic(scene, tex, M, track, city, audio) {
     dyn.length = 0;
     let nMain = 0, nAhead = 0;
     nBikes = 0;
+    if (WB) { WB.dyn.length = 0; WB.n = 0; WB.focus = LEN - focus; }
     for (let i = 0; i < pool.length; i++) {
       const v = pool[i]; if (!v.active) continue;
-      if (v.path === main && !v.man) {
+      if (v.way === WB && WB && !v.man) {
+        // the oncoming side: it comes out of the haze ahead of the tuk-tuk and is put away once it is well behind the camera
+        if ((v.s > END && (!v.vis || v.d2 > 160 * 160)) || v.s > WB.focus + DENSITY.dropBehind || v.s < WB.focus - DENSITY.dropAhead) { release(v); continue; }
+        v.bl = (v.lat + v.latT) / 2; v.bw = v.hw + Math.abs(v.latT - v.lat) / 2;
+        WB.dyn.push(v); WB.n++; if (v.kind === 'bike') nBikes++;
+      } else if (v.path === main && !v.man) {
         // (stage 4: at the far end of the road nothing vanishes in plain sight: it queues at the end wall and goes once it is out of view)
         if ((v.s > END && (!v.vis || v.d2 > 160 * 160)) || v.s > focus + DENSITY.dropAhead || v.s < focus - DENSITY.dropBehind) { release(v); continue; }
         v.bl = (v.lat + v.latT) / 2; v.bw = v.hw + Math.abs(v.latT - v.lat) / 2; // the band it takes up: its lane and the one it is moving into
         dyn.push(v); nMain++; if (v.s > focus) nAhead++; if (v.kind === 'bike') nBikes++;
-      } else if (v.path !== soi) {
+      } else if (v.path.kind !== 'soi') {
         // on a crossing road or mid-turn: something across Yaowarat's lanes while it is inside the corridor
         const X = v.route ? v.route.X : v.jn;
         if (X && X.c) {
@@ -928,7 +982,8 @@ export function buildTraffic(scene, tex, M, track, city, audio) {
           if (Math.abs(r.lat) < main.halfRoad + 2.2) {
             const a = v.yaw + main.at(r.s, _o).h, ca = Math.abs(Math.cos(a)), sa = Math.abs(Math.sin(a)), hl = (v.front + v.back) / 2, m = v.mi;
             m.s = r.s; m.lat = m.bl = r.lat; m.hw = m.bw = ca * v.hw + sa * hl; m.back = m.front = sa * v.hw + ca * hl + 0.6; m.speed = 0;
-            dyn.push(m);
+            if (!WB || m.lat - m.hw < 0) dyn.push(m);
+            if (WB && m.lat + m.hw > 0) { const m2 = v.mi2 || (v.mi2 = { cross: true }); m2.s = LEN - m.s; m2.lat = m2.bl = -m.lat; m2.hw = m2.bw = m.hw; m2.back = m2.front = m.back; m2.speed = 0; WB.dyn.push(m2); }
           }
         } else if (v.st === 'leave' && Math.abs(focus - (v.jn && v.jn.c ? v.jn.c.sMain : focus)) > 340) { release(v); continue; }
       }
@@ -937,8 +992,13 @@ export function buildTraffic(scene, tex, M, track, city, audio) {
     for (let i = 0; i < api.rivals.length; i++) { const it = api.rivals[i].item; if (it.on) dyn.push(it); } // STAGE 5: the rival racers, seen exactly as the player is
     updateCrossings(dt);
     for (const X of crossings) if (X.red) dyn.push(X.wall);
-    dyn.push(endWall);
-    if (pl) updateSoi(dt, pl);
+    dyn.push(WA.endWall);
+    if (WB) {
+      if (WB.pl.on) WB.dyn.push(WB.pl);
+      for (const X of crossings) if (X.red) WB.dyn.push(X.wallB);
+      WB.dyn.push(WB.endWall);
+    }
+    if (pl) for (const Q of sois) updateSoi(dt, pl, Q);
     // spawn: keep the road around the tuk-tuk busy (new ones appear beyond the haze ahead, or well behind the camera)
     if ((spawnCd -= dt) <= 0 && nMain < DENSITY.main) {
       spawnCd = 0.12;
@@ -954,6 +1014,13 @@ export function buildTraffic(scene, tex, M, track, city, audio) {
       if (okB && (nBehind < wantB || !okA)) spawnMain(sB);
       else if (okA && (nAhead < DENSITY.main - wantB || !okB)) spawnMain(sA);
     }
+    // the oncoming side: new ones appear in the haze ahead of the tuk-tuk (far "behind" them, in their own metres)
+    if (WB && (WB.spawnCd -= dt) <= 0 && WB.n < WB.want) {
+      WB.spawnCd = 0.15;
+      let s = WB.focus - DENSITY.far - R() * 40;
+      for (const q of WB.cr) if (s > q.wall.s - 14 && s < q.hi + 8) s = q.wall.s - 14 - R() * 8;
+      if (s >= 8) spawnMain(s, WB);
+    }
     // drive
     let nSoi = 0, nCross = 0, maxStill = 0;
     for (let i = 0; i < pool.length; i++) {
@@ -964,8 +1031,8 @@ export function buildTraffic(scene, tex, M, track, city, audio) {
         v.speed = v.freeze > 0 ? 0 : clamp(v.speed + acc * dt, gapOut < 0.4 ? 0 : 0.8, 6); v.odo += v.speed * dt; v.brake = acc < -0.9;
         if (v.freeze > 0) v.freeze -= dt; // (touching the tuk-tuk: hold still, do not swing through it)
         stepMan(v, dt);
-      } else if (v.path === main) driveMain(v, dt);
-      else { driveSide(v, dt); if (v.path === soi) nSoi++; else nCross++; }
+      } else if (v.way) driveMain(v, dt);
+      else { driveSide(v, dt); if (v.path.kind === 'soi') nSoi++; else nCross++; }
       if (v.still > maxStill && v.why !== 'signal' && v.why !== 'player') maxStill = v.still;
     }
     // bumped by the tuk-tuk: stop, hazards on, a long horn; then carry on
@@ -1030,12 +1097,22 @@ export function buildTraffic(scene, tex, M, track, city, audio) {
     for (const X of crossings) { X.red = false; X.spawned = false; X.busy = 0; X.t = (X.t % X.cycle) * 0.6; }
     quiet = mode === 'race' ? 9 : 0;
     DENSITY.main = mode === 'race' ? DENSITY.race : DENSITY.free;
-    soiOn = false; focus = s0; dyn.length = 0; nBikes = 0; plItem.on = false; spawnCd = 0; lastMainI = Math.round(s0 / main.ds);
+    for (const Q of sois) Q.on = false;
+    focus = s0; dyn.length = 0; nBikes = 0; plItem.on = false; spawnCd = 0; lastMainI = Math.round(s0 / main.ds);
     const a = mode === 'race' ? s0 + 62 : s0 - 80, b = s0 + 255;
     for (let tries = 0, n = 0; tries < 260 && n < DENSITY.main; tries++) {
       const s = a + R() * (b - a);
       if (s < 8 || s > END - 25 || (s > s0 - 28 && s < s0 + 50)) continue;
       if (spawnMain(s)) n++;
+    }
+    if (WB) { // the oncoming side: already flowing towards the start line (and, in free drive, a little way past it)
+      WB.dyn.length = 0; WB.pl.on = false; WB.spawnCd = 0; WB.focus = LEN - s0; WB.want = mode === 'race' ? DB.race : DB.free;
+      const lo = WB.focus - 255, hi = WB.focus + (mode === 'race' ? 20 : 70);
+      for (let tries = 0, n = 0; tries < 200 && n < WB.want; tries++) {
+        const s = lo + R() * (hi - lo);
+        if (s < 8 || s > END - 25) continue;
+        if (spawnMain(s, WB)) n++;
+      }
     }
     for (const v of list) { v.vis = v.active; v.d2 = 0; v.px = v.x; v.pz = v.z; v.pyaw = v.yaw; }
     updatePeds(0); draw();
@@ -1056,8 +1133,15 @@ export function buildTraffic(scene, tex, M, track, city, audio) {
     return 'loop';
   };
   const api = {
-    rootWhy, list, pool, wheelMesh, lightMesh, group, stats, crossings, busStops, peds, statics, KIND, DENSITY, ms: 0, msDraw: 0, msMax: 0, blind: false,
+    rootWhy, list, pool, wheelMesh, lightMesh, group, stats, crossings, busStops, peds, statics, KIND, DENSITY, ms: 0, msDraw: 0, msMax: 0, blind: false, ways, WA, WB,
     update, step, reset,
+    /** Leaving this track: the fleet out of the scene, its buffers freed. */
+    dispose() {
+      scene.remove(group);
+      for (const v of list) if (v.tuk) { scene.remove(v.tuk); v.tuk.traverse((o) => { if (o.geometry) o.geometry.dispose(); }); }
+      group.traverse((o) => { if (o.geometry) o.geometry.dispose(); if (o.isInstancedMesh) o.dispose(); if (o.material && o.material.userData.own) { if (o.material.map) o.material.map.dispose(); o.material.dispose(); } });
+      for (const k in models) { const m = models[k]; for (const g of [m.geometry, m.glow, m.glass]) if (g && g.dispose) g.dispose(); }
+    },
     rivals: [], // STAGE 5: main.js hands over rivals.list
     get dyn() { return dyn; }, get focus() { return focus; },
   };

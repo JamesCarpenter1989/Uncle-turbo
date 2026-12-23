@@ -1,4 +1,9 @@
-// city.js — STAGE 2: the whole Yaowarat route (track.js), built chunk by chunk behind the loading bar.
+// city.js — the city along a route (track.js), built chunk by chunk behind the loading bar.
+// STAGE 6: the common street (ground, kerbs, shophouse rows, projecting signs, poles and cables, stalls, people, skyline) is
+// built for ANY track description; what makes a district is its recipe, `track.desc.district`:
+//   builder: 'yaowarat'   the approved stage 2-5 Chinatown dressing, in this file (gate, temple, shrines, lanterns, Soi Texas)
+//   anything else         a district module (src/districts/*.js) passed in as `D`: it supplies the themes, the special
+//                         buildings, the sign set and the road paint, and dresses the street through the same helpers (ctx).
 //
 // Everything is still modelled in "street space" (x across the street, -z along it, exactly as in stage 0 / 1) and
 // placed on the curved roads through a frame (kit.js setFrame), so the approved art builders are used as they were.
@@ -55,8 +60,9 @@ function rectsOverlap(a, b) {
  * @param track       buildTrack() (track.js)
  * @param onProgress  (0..1) called as the chunks are built; the build yields to the browser between chunks
  */
-export async function buildCity(scene, tex, M, track, onProgress = () => {}) {
+export async function buildCity(scene, tex, M, track, onProgress = () => {}, D = null) {
   const F = tex.facade, GL = tex.glow, SD = tex.sign.decals, S = tex.shop.rects;
+  const YW = !D; // the Yaowarat dressing (this file); otherwise the district module dresses the street
   const mk = () => new Batch({ shade: 0.45, uv: F.grime, uvHot: F.white });
   // flat-coloured parts sample a grimy painted-surface tile (never a dead-flat colour); glowing parts stay clean
   const city = mk(), detail = mk();
@@ -141,7 +147,8 @@ export async function buildCity(scene, tex, M, track, onProgress = () => {}) {
   }
   const stallKits = [0, 1, 2, 3].map((v) => makeKit(kits, new Batch({ shade: 0.45, uv: S.grime, uvHot: S.white }), (b, rec) => stallCart(b, rec.glowV, rec.glowH, rng(520 + v * 11), S, v)));
   // poles: [reach of the lamp arm, how far in from the kerb, transformer?]; modelled for the right-hand side
-  const POLE = { main: { reach: 2.4, inset: 0.5, sidewalk: main.sidewalk, wall: main.wall }, cross: { reach: 1.9, inset: 0.5, sidewalk: 2.4, wall: 7.4 }, soi: { reach: 1.1, inset: 0.42, sidewalk: soi.sidewalk, wall: soi.wall, slim: true } };
+  const X0 = track.cross[0] || { sidewalk: 2.4, wall: 7.4 }, SOI0 = soi || { sidewalk: 1.3, wall: 4.7 };
+  const POLE = { main: { reach: 2.4, inset: 0.5, sidewalk: main.sidewalk, wall: main.wall }, cross: { reach: 1.9, inset: 0.5, sidewalk: YW ? 2.4 : X0.sidewalk, wall: YW ? 7.4 : X0.wall }, soi: { reach: 1.1, inset: 0.42, sidewalk: SOI0.sidewalk, wall: SOI0.wall, slim: true } };
   const poleKits = {
     main: [0, 1, 2].map((v) => makeKit(poleSet, mk(), (b, rec) => poleKit(b, rec.glowV, rec.glowH, POLE.main, v === 2, rng(610 + v), F))),
     cross: [makeKit(poleSet, mk(), (b, rec) => poleKit(b, rec.glowV, rec.glowH, POLE.cross, false, rng(620), F))],
@@ -156,6 +163,14 @@ export async function buildCity(scene, tex, M, track, onProgress = () => {}) {
     const ok = face ? nx * face[0] + nz * face[1] > 0 : ny > 0;
     if (ok) b.quad(pts[0], pts[1], pts[2], pts[3], o); else b.quad(pts[1], pts[0], pts[3], pts[2], o);
   };
+
+  // what a district module works with: the same helpers this file dresses Yaowarat with
+  const ctx = {
+    scene, tex, M, track, main, soi, MK, group, chunks, chunkAt, job, frame, frameAt, world, toW, C, other, junction, quad, glowV, glowH,
+    B: { city, detail, shop: shopB, props, signs, glow, glowRoad, lines, towers, mk }, F, S, SD, GL, PAVE_Y, FLAT, HALF_PI,
+    kits, makeKit, placeKit, shopKits, stallKits, poleKits, addStall, addTable, stoolGeo, extra: {},
+  };
+  if (D && D.begin) D.begin(ctx);
 
   // ===========================================================================
   // 1. Ground: pavements, kerbs, road paint, and the colliders that go with them
@@ -221,7 +236,8 @@ export async function buildCity(scene, tex, M, track, onProgress = () => {}) {
     // ---- road paint ----
     const lineCol = () => 0.26 + R() * 0.12; // worn paint, never pure white
     const dash = (lat, s, w, l, color, bright) => { frame(p, s); lines.add(G.plane, { p: [lat, 0.012, 0], r: FLAT, s: [w, l, 1], color, bright }); };
-    if (p.kind === 'main') {
+    if (D && D.paint && D.paint(ctx, p, c, R, dash, lineCol)) { /* the district painted this road itself */ }
+    else if (p.kind === 'main') {
       for (let s = Math.ceil(c.s0 / 9) * 9; s < c.s1; s += 9) {
         if (zebras.some((zs) => Math.abs(s - zs) < 5)) continue;
         for (const x of [-3.5, 0, 3.5]) dash(x, s, 0.14, 3, 0xffffff, lineCol());
@@ -251,21 +267,23 @@ export async function buildCity(scene, tex, M, track, onProgress = () => {}) {
     frame(p, (c.s0 + c.s1) / 2); glowH(0, 0, e * 2.1, len * 1.2, 0x8a2a90, 0.14, 'dot'); // sky glow on wet asphalt
   };
   // zebra crossings on the main road: before every junction
-  const zebras = [MK.soiTexas - 16, ...track.cross.map((x) => x.sMain - x.wall - 5), MK.finish - 60];
+  const zebras = track.zebras, ZE = main.halfRoad - 1, twoWay = !!track.opp;
   for (const zs of zebras) job(main, zs, (R) => {
     frame(main, zs);
-    for (let x = -6; x <= 6.01; x += 1) lines.add(G.plane, { p: [x, 0.012, 0], r: FLAT, s: [0.5, 3.6, 1], color: 0xffffff, bright: 0.32 + R() * 0.1 });
-    lines.add(G.plane, { p: [0, 0.012, 3.2], r: FLAT, s: [13, 0.4, 1], color: 0xffffff, bright: 0.32 });
-    for (const [x, dz] of [[-7.6, 0.4], [7.7, 0.2]]) C.person('stand', x + Math.sign(x) * 0.9, dz, R, 0, x < 0 ? Math.PI : 0);
+    for (let x = -ZE; x <= ZE + 0.01; x += 1) lines.add(G.plane, { p: [x, 0.012, 0], r: FLAT, s: [0.5, 3.6, 1], color: 0xffffff, bright: 0.32 + R() * 0.1 });
+    if (twoWay) lines.add(G.plane, { p: [-ZE / 2 - 0.5, 0.012, 3.2], r: FLAT, s: [ZE, 0.4, 1], color: 0xffffff, bright: 0.32 }); // (each side has its own stop line)
+    else lines.add(G.plane, { p: [0, 0.012, 3.2], r: FLAT, s: [ZE * 2 + 1, 0.4, 1], color: 0xffffff, bright: 0.32 });
+    for (const [x, dz] of [[-main.halfRoad - 0.6, 0.4], [main.halfRoad + 0.7, 0.2]]) C.person('stand', x + Math.sign(x) * 0.9, dz, R, 0, x < 0 ? Math.PI : 0);
   });
   // lane arrows, and the chequered start / finish lines
   for (let s = track.sStart + 40; s < MK.finish - 30; s += 84) {
     if (junction(main, 0, s, 8) || zebras.some((zs) => Math.abs(s - zs) < 8)) continue;
     job(main, s, () => { frame(main, s); for (const x of main.lanes) signs.add(G.plane, { p: [x, 0.014, 0], r: FLAT, s: [0.9, 3.2, 1], uv: SD.arrow, bright: 0.34 }); });
   }
+  const CQ = Math.round((main.halfRoad * 2 - 1) / 0.5);
   const chequer = (s) => job(main, s, () => {
     frame(main, s);
-    for (let i = 0; i < 26; i++) for (let j = 0; j < 3; j++) if ((i + j) % 2 === 0) lines.add(G.plane, { p: [-6.5 + i * 0.5 + 0.25, 0.012, j * 0.5 - 0.5], r: FLAT, s: [0.5, 0.5, 1], color: 0xffffff, bright: 0.42 });
+    for (let i = 0; i < CQ; i++) for (let j = 0; j < 3; j++) if ((i + j) % 2 === 0) lines.add(G.plane, { p: [-(main.halfRoad - 0.5) + i * 0.5 + 0.25, 0.012, j * 0.5 - 0.5], r: FLAT, s: [0.5, 0.5, 1], color: 0xffffff, bright: 0.42 });
   });
   chequer(track.sStart - 2.6); chequer(MK.finish);
 
@@ -274,19 +292,19 @@ export async function buildCity(scene, tex, M, track, onProgress = () => {}) {
   // ===========================================================================
   // 2. Shophouses (and the special buildings among them)
   // ===========================================================================
-  const themeAt = (p, s) => (p.kind === 'soi' ? 'seafood' : p.kind === 'ring' ? 'gold' : p.kind === 'cross' ? (p.name === 'ratchawong' ? 'modern' : p.name === 'mangkon' ? 'market' : 'mixed')
+  const themeAt = (p, s) => (D ? D.themeAt(ctx, p, s) : p.kind === 'soi' ? 'seafood' : p.kind === 'ring' ? 'gold' : p.kind === 'cross' ? (p.name === 'ratchawong' ? 'modern' : p.name === 'mangkon' ? 'market' : 'mixed')
     : s < MK.soiTexas - 30 ? 'gold' : s < MK.plaengNam - 60 ? 'seafood' : s < MK.mangkon ? 'mixed' : s < MK.ratchawong ? 'modern' : 'market');
   const kindCount = {}; SHOPS.forEach((sh) => { kindCount[sh.kind] = (kindCount[sh.kind] || 0) + 1; });
   const recent = [];
   const nextShop = (R, theme) => { // weighted by the stretch's theme; never the same front twice within three lots
-    const W = THEMES[theme], w = SHOPS.map((sh, i) => (recent.includes(i) ? 0 : W[sh.kind] / kindCount[sh.kind]));
+    const W = THEMES[theme] || D.themes[theme], w = SHOPS.map((sh, i) => (recent.includes(i) ? 0 : W[sh.kind] / kindCount[sh.kind]));
     let t = R() * w.reduce((a, b) => a + b, 0), i = 0;
     while (i < w.length - 1 && (t -= w[i]) > 0) i++;
     recent.push(i); if (recent.length > 3) recent.shift();
     return i;
   };
   // special buildings: { p, side, s, w, type, h }
-  const specials = [
+  const specials = D ? D.specials(ctx) : [
     { p: main, side: -1, s: MK.soiTexas - 96, w: 15, type: 'modern', h: 46 },
     { p: main, side: 1, s: MK.plaengNam + 64, w: 10, type: 'shrine' },
     { p: main, side: -1, s: MK.mangkon - 52, w: 11, type: 'shrine' },
@@ -324,7 +342,7 @@ export async function buildCity(scene, tex, M, track, onProgress = () => {}) {
       const sp = specials.find((q) => q.p === p && q.side === side && !q.done && s >= q.s - 2.5);
       const w = sp ? sp.w : 3.9 + R() * 0.9;
       let ds = Math.min(w / stretch(s + 2), p.len - s);
-      let L = fitLot(p, side, s, s + ds, grp, sp ? [10] : undefined);
+      let L = fitLot(p, side, s, s + ds, grp, sp ? [sp.depth || 10] : undefined);
       if (!L && !sp) { // a road comes in here: end the row exactly at its edge with a narrower lot if one fits
         let lo = 0, hi = ds;
         for (let k = 0; k < 6; k++) { const m = (lo + hi) / 2; if (fitLot(p, side, s, s + m, grp)) lo = m; else hi = m; }
@@ -493,6 +511,7 @@ export async function buildCity(scene, tex, M, track, onProgress = () => {}) {
     frameAt(L.ox, L.oz, L.H);
     const sp = L.special, side = L.side, w = L.w;
     if (sp.type === 'shrine') return buildShrine(L, R);
+    if (sp.type !== 'modern' && sp.type !== 'hotel') return D.buildSpecial(ctx, L, R);
     // ---- a modern block / the hotel: glazed lobby under a canopy, a tower of lit windows, a crown and a roof sign ----
     const h = sp.h, hotel = sp.type === 'hotel', tint = hotel ? 0xffe2c0 : pick(R, [0xc8d8ff, 0xd0fff0, 0xffd8e8]);
     const face = [0, -side * HALF_PI, 0], PH = 6.4;
@@ -568,8 +587,8 @@ export async function buildCity(scene, tex, M, track, onProgress = () => {}) {
 
   for (const p of track.paths) for (const side of sidesOf(p)) if (!(p.kind === 'ring')) placeLots(p, side);
   // the buildings round Odeon Circle; the sector on the far left is the wall of Wat Traimit instead
-  const TEMPLE = { s0: 6.5, s1: 21.5, x: 0, z: 0 };
-  { // (placeLots with a gap for the temple)
+  const TEMPLE = { s0: 6.5, s1: 21.5, x: 0, z: 1e7 };
+  if (ring) { // (placeLots with a gap for the temple)
     const p = ring, side = 1, R = rng(4242), grp = p.index * 2 + 1, spans = []; lotSpans.set(grp, spans);
     const k = 1 + p.wall / p.circle.r;
     for (let s = 0; s < p.len - 0.2;) {
@@ -581,13 +600,15 @@ export async function buildCity(scene, tex, M, track, onProgress = () => {}) {
   }
   for (const p of track.paths) { if (p.capStart) capLots(p, false); if (p.capEnd) capLots(p, true); }
   const hasFront = (p, side, s) => (lotSpans.get(p.index * 2 + (side > 0 ? 1 : 0)) || []).some(([a, b]) => s >= a + 0.3 && s <= b - 0.3);
+  ctx.hasFront = hasFront; ctx.lotsReg = lotsReg; ctx.fitLot = fitLot; ctx.buildLot = buildLot; ctx.nextShop = nextShop; ctx.gateRoof = gateRoof;
 
   // ===========================================================================
   // 3. Projecting neon signs (the Yaowarat look)
   // ===========================================================================
   // Light boxes with real depth, a raised neon tube round the face, brackets and stays. No real lights: each sign
   // fakes its light with a halo and a streak.
-  const V = tex.sign.signs.filter((s) => s.vertical), Hs = tex.sign.signs.filter((s) => !s.vertical);
+  const SG = D && D.signSet ? D.signSet(ctx) : null; // a district's own projecting signs: { V, H, batch } on its own atlas
+  const V = SG ? SG.V : tex.sign.signs.filter((s) => s.vertical), Hs = SG ? SG.H : tex.sign.signs.filter((s) => !s.vertical), signB = SG ? SG.batch : signs;
   const addSign = (p, side, s, i, R, small) => {
     frame(p, s, side);
     const z = 0;
@@ -598,10 +619,10 @@ export async function buildCity(scene, tex, M, track, onProgress = () => {}) {
     const out = small ? 0.15 + R() * 0.5 : vertical ? 0.4 + R() * 3.0 : 0.3 + R() * 1.6; // gap from the facade
     const x = side * (10 - out - w / 2);
     const y = small ? 5.2 + R() * 2.2 : vertical ? 7 + R() * 3.4 : 5.8 + R() * 3.6;
-    const D = small ? 0.22 : 0.34;
+    const D = small ? 0.22 : 0.34; // (the box's depth)
     // faces stand 2.5 cm proud of the box (plus polygonOffset on the sign material): no z-fighting, however far away
-    signs.add(G.plane, { p: [x, y, z + 0.015], s: [w, h, 1], uv: def.uv, bright: def.solid ? 0.95 : 1.3 });
-    signs.add(G.plane, { p: [x, y, z - D - 0.015], r: [0, Math.PI, 0], s: [w, h, 1], uv: def.uv, bright: def.solid ? 0.8 : 1.1 }); // back face
+    signB.add(G.plane, { p: [x, y, z + 0.015], s: [w, h, 1], uv: def.uv, bright: def.solid ? 0.95 : 1.3 });
+    signB.add(G.plane, { p: [x, y, z - D - 0.015], r: [0, Math.PI, 0], s: [w, h, 1], uv: def.uv, bright: def.solid ? 0.8 : 1.1 }); // back face
     // light-box body: dark painted sheet steel returns with a rim
     city.add(rbox(w + 0.12, h + 0.12, D - 0.02, 0.04, 2), { p: [x, y, z - D / 2], color: 0x2a2630, shade: 0.3, uv: F.metal });
     // raised neon tube round the face
@@ -652,7 +673,7 @@ export async function buildCity(scene, tex, M, track, onProgress = () => {}) {
     glowV(0, y0 - sag - 0.3, 0.1, hs * 2.2, 3.2, 0xff3018, 0.16);
     glowH(0, 6, hs * 1.1, 14, 0xff3018, 0.2);
   };
-  for (const p of [main, soi, ...track.cross]) {
+  if (YW) for (const p of [main, soi, ...track.cross]) {
     const step = p.kind === 'soi' ? 21 : 34;
     for (let s = p.kind === 'main' ? track.sStart + 70 : 16; s < p.len - 12; s += step) {
       if (junction(p, 0, s, 4) || (p === main && Math.abs(s - MK.finish) < 14)) continue;
@@ -724,6 +745,7 @@ export async function buildCity(scene, tex, M, track, onProgress = () => {}) {
       for (const k of [1, 2]) b.add(G.cyl, { p: [hx, 0.5, z - k * 1.4], s: [0.07, 0.7, 0.07], color: k % 2 ? 0xe8e4dc : 0xd81f2a, bright: 0.5 });
     }
   };
+  ctx.addSign = addSign; ctx.signs = { V, H: Hs, batch: signB };
   const clearOfRoads = (p, side, s, half = 5) => !junction(p, side * (p.halfRoad + 1.5), s - half, 1.5) && !junction(p, side * (p.halfRoad + 1.5), s + half, 1.5) && !junction(p, side * (p.halfRoad + 1.5), s, 1.5);
   { // the main road + the crossing roads
     const R = rng(31337);
@@ -739,8 +761,8 @@ export async function buildCity(scene, tex, M, track, onProgress = () => {}) {
       // night-market stalls: on the pavements, some parked in the kerb lane. Thick on the seafood stretch.
       if (isMain) for (let s = track.sStart + 66, i = 0; s < MK.finish - 20; i++) {
         const th = themeAt(p, s), side = i % 2 ? 1 : -1, onRoad = i % 4 === 2, ss = s;
-        if (clearOfRoads(p, side, s - 2, 4) && hasFront(p, side, s)) job(p, s, (R2) => { frame(p, ss, side); addStall(C, placeKit, pick(R2, stallKits), side * (onRoad ? 6.25 : 8.55), 0, R2, { onRoad }); });
-        s += (th === 'seafood' ? 17 : th === 'modern' ? 40 : 27) + R() * 9;
+        if (clearOfRoads(p, side, s - 2, 4) && hasFront(p, side, s)) job(p, s, (R2) => { frame(p, ss, side); addStall(C, placeKit, pick(R2, stallKits), side * (onRoad ? 10 - p.sidewalk - 0.75 : 8.55), 0, R2, { onRoad }); });
+        s += (D ? D.stallGap(th) : th === 'seafood' ? 17 : th === 'modern' ? 40 : 27) + R() * 9;
       }
       // street furniture: bins, plant pots, parked motorbikes along the kerb
       for (let s = isMain ? track.sStart - 30 : 9, i = 0; s < p.len - 6; i++, s += 12.5 + R() * 5) {
@@ -751,14 +773,14 @@ export async function buildCity(scene, tex, M, track, onProgress = () => {}) {
       for (const side of [-1, 1]) for (let s = (isMain ? 20 : 12) + (side > 0 ? 9 : 0), i = 0; s < p.len - 8; i++, s += (isMain ? 19 : 26) + R() * 8) {
         const kind = i % 2 ? 'walk' : 'stand', ss = s, half = kind === 'walk' ? 12 : 5;
         if (!clearOfRoads(p, side, s, half) || !hasFront(p, side, s)) continue;
-        if (isMain && Math.abs(s - MK.gate) < 34) continue;
+        if (isMain && YW && Math.abs(s - MK.gate) < 34) continue;
         job(p, s, (R2) => { frame(p, ss, side); C.person(kind, side * (10 - p.sidewalk / 2 - 0.1), 0, R2, 0, side > 0 ? 0 : Math.PI); });
       }
     }
   }
 
   // ---- stage 3: Odeon Circle is not an empty roundabout: stalls and knots of people on its pavement, all the way round ----
-  {
+  if (ring) {
     const R = rng(6161), p = ring;
     for (let s = 2, i = 0; s < p.len - 4; i++, s += 6.5 + R() * 2.5) {
       const ss = s, ii = i;
@@ -773,7 +795,7 @@ export async function buildCity(scene, tex, M, track, onProgress = () => {}) {
   }
 
   // ---- Soi Texas: seafood carts, plastic stools and folding tables right out into the lane -----------------------
-  {
+  if (YW) {
     const R = rng(8088), p = soi;
     for (let s = 34, i = 0; s < p.len - 30; i++, s += 5.6 + R() * 2.2) {
       const side = i % 2 ? 1 : -1, ss = s, pinch = i % 7 === 5, cart = i % 5 === 2;
@@ -811,17 +833,18 @@ export async function buildCity(scene, tex, M, track, onProgress = () => {}) {
   // ===========================================================================
   // 7. Landmarks
   // ===========================================================================
+  if (D) D.dress(ctx);
   // the Chinatown Gate, in the middle of Odeon Circle (you race through it)
-  job(main, MK.gate, () => {
+  if (YW) job(main, MK.gate, () => {
     frame(main, MK.gate);
     buildGate(city, signs, glowV, glowH, tex, 0);
     glowH(0, 40, 8, 90, 0xffb050, 0.3); // the gate, reflected down the road towards the start
     for (const s of [-1, 1]) [{ shape: 'box', x: s * 7.7, z: 0, hx: 1.0, hy: 1.5, hz: 1.0 }, { shape: 'box', x: s * 9.55, z: 0, hx: 0.58, hy: 1.5, hz: 0.58 }].forEach(C.ob);
   });
   // Wat Traimit (the Golden Buddha temple): white, gold-topped mondop behind a white wall on the circle
-  const tm = ring.at((TEMPLE.s0 + TEMPLE.s1) / 2, {}), tOut = [Math.cos(tm.h), Math.sin(tm.h)];
-  TEMPLE.x = tm.x + tOut[0] * (ring.wall + 22); TEMPLE.z = tm.z + tOut[1] * (ring.wall + 22);
-  job(ring, (TEMPLE.s0 + TEMPLE.s1) / 2, (R) => {
+  const tm = YW ? ring.at((TEMPLE.s0 + TEMPLE.s1) / 2, {}) : { x: 0, z: 1e7, h: 0 }, tOut = [Math.cos(tm.h), Math.sin(tm.h)];
+  if (YW) { TEMPLE.x = tm.x + tOut[0] * (ring.wall + 22); TEMPLE.z = tm.z + tOut[1] * (ring.wall + 22); }
+  if (YW) job(ring, (TEMPLE.s0 + TEMPLE.s1) / 2, (R) => {
     // compound wall round the circle, with gold-capped posts
     const k = 1 + ring.wall / ring.circle.r, n = 9, ds = (TEMPLE.s1 - TEMPLE.s0) / n;
     for (let i = 0; i < n; i++) {
@@ -873,16 +896,18 @@ export async function buildCity(scene, tex, M, track, onProgress = () => {}) {
     void R;
   });
   // the finish: a steel gantry over the road with the banner, floodlights and a chequered line
+  // (GX = where its legs stand: just behind the kerbs. Yaowarat: 8.3)
+  const GX = main.halfRoad + 1.3, GXF = Math.floor(GX);
   job(main, MK.finish, () => {
     frame(main, MK.finish);
     for (const s of [-1, 1]) {
-      for (const dz of [-0.35, 0.35]) city.add(G.box, { p: [s * 8.3, 4.5, dz], s: [0.16, 9, 0.16], color: 0x8a9098, bright: 0.8, uv: F.metal });
-      for (let y = 0.8; y < 8.8; y += 1.2) city.add(G.rod, { ...seg([s * 8.3, y, -0.35], [s * 8.3, y + 1.2, 0.35], 0.07), color: 0x70767e });
-      city.add(rbox(1.0, 0.5, 1.2, 0.06, 1), { p: [s * 8.3, 0.25, 0], color: 0xd8c020, bright: 0.7 });
-      C.ob({ shape: 'box', x: s * 8.3, z: 0, hx: 0.5, hy: 2.5, hz: 0.6 });
+      for (const dz of [-0.35, 0.35]) city.add(G.box, { p: [s * GX, 4.5, dz], s: [0.16, 9, 0.16], color: 0x8a9098, bright: 0.8, uv: F.metal });
+      for (let y = 0.8; y < 8.8; y += 1.2) city.add(G.rod, { ...seg([s * GX, y, -0.35], [s * GX, y + 1.2, 0.35], 0.07), color: 0x70767e });
+      city.add(rbox(1.0, 0.5, 1.2, 0.06, 1), { p: [s * GX, 0.25, 0], color: 0xd8c020, bright: 0.7 });
+      C.ob({ shape: 'box', x: s * GX, z: 0, hx: 0.5, hy: 2.5, hz: 0.6 });
     }
-    for (const y of [7.0, 9.0]) for (const dz of [-0.35, 0.35]) city.add(G.box, { p: [0, y, dz], s: [16.8, 0.16, 0.16], color: 0x8a9098, bright: 0.8, uv: F.metal });
-    for (let x = -8; x < 8; x += 1.6) city.add(G.rod, { ...seg([x, 7.0, 0.35], [x + 1.6, 9.0, 0.35], 0.07), color: 0x70767e });
+    for (const y of [7.0, 9.0]) for (const dz of [-0.35, 0.35]) city.add(G.box, { p: [0, y, dz], s: [GX * 2 + 0.2, 0.16, 0.16], color: 0x8a9098, bright: 0.8, uv: F.metal });
+    for (let x = -GXF; x < GXF; x += 1.6) city.add(G.rod, { ...seg([x, 7.0, 0.35], [x + 1.6, 9.0, 0.35], 0.07), color: 0x70767e });
     city.add(G.box, { p: [0, 8.0, 0.2], s: [14.6, 2.0, 0.1], color: 0x100e16 });
     signs.add(G.plane, { p: [0, 8.0, 0.46], s: [8.6, 1.98, 1], uv: SD.finish, bright: 1.5 });
     signs.add(G.plane, { p: [0, 8.0, -0.06], r: [0, Math.PI, 0], s: [8.6, 1.98, 1], uv: SD.finish, bright: 1.0 });
@@ -892,7 +917,7 @@ export async function buildCity(scene, tex, M, track, onProgress = () => {}) {
     glowH(0, 8, 13, 26, 0xfff0d0, 0.3); glowH(0, 2, 14, 10, 0xfff0d0, 0.12, 'dot');
   });
   // "SOI TEXAS" on the corner where Phadung Dao leaves
-  job(main, MK.soiTexas - 9, () => {
+  if (YW) job(main, MK.soiTexas - 9, () => {
     frame(main, MK.soiTexas - 9);
     city.add(G.box, { p: [7.5, 3.4, 0], s: [0.14, 6.8, 0.14], color: 0x50545c, bright: 0.8 });
     C.ob({ shape: 'cyl', x: 7.5, z: 0, r: 0.1, hh: 3 });
@@ -993,6 +1018,9 @@ export async function buildCity(scene, tex, M, track, onProgress = () => {}) {
   }
   cur = null;
   const chunkMeshes = chunks.flatMap((c) => Object.values(c.meshes).filter(Boolean));
+  // the district's own whole-route pieces (instanced pillars, a viaduct, a train ...): { objects, update(dt, camera), setQuality(lit) }
+  const extra = D && D.finish ? D.finish(ctx) : null;
+  if (extra) for (const m of extra.objects || []) group.add(m);
 
   const dyn = buildDynamicProps(dynItems, dynGeometry(S), M.shop);
   for (const m of dyn.meshes) { m.layers.set(1); group.add(m); }
@@ -1017,12 +1045,24 @@ export async function buildCity(scene, tex, M, track, onProgress = () => {}) {
   const show = (m, on) => { if (m && m.visible !== on) m.visible = on; };
   const _dir = new THREE.Vector3();
   return {
-    group, road, chunks, crowd, kits, poleSet, sky, buildingCount: lotCount, temple: TEMPLE,
+    group, road, chunks, crowd, kits, poleSet, sky, buildingCount: lotCount, temple: TEMPLE, extra,
+    /** Leaving this track: everything out of the scene, the GPU buffers freed (the shared materials and atlases stay). */
+    dispose() {
+      scene.remove(group); road.dispose();
+      const keep = new Set(Object.values(M));
+      group.traverse((o) => {
+        if (o.geometry) o.geometry.dispose();
+        if (o.isInstancedMesh) o.dispose();
+        if (o.material && !keep.has(o.material) && !o.material.userData.shared) o.material.dispose();
+      });
+      if (extra && extra.dispose) extra.dispose();
+    },
     physics: { chunks, props: dynItems }, // per chunk: statics [...], props [indices into dynItems]
     dyn,                                  // instanced scatter props: dyn.sync(physicsProps)
     /** Per frame: draw only the chunks near the camera (the frustum test is three.js's own, from each mesh's bounding sphere). */
-    update(camera) {
+    update(camera, dt = 0) {
       const cx = camera.position.x, cz = camera.position.z;
+      if (extra && extra.update) extra.update(dt, camera);
       let n = 0;
       for (const c of chunks) {
         const d = Math.hypot(c.x - cx, c.z - cz) - c.r, m = c.meshes;
@@ -1046,6 +1086,7 @@ export async function buildCity(scene, tex, M, track, onProgress = () => {}) {
       for (const m of chunkMeshes) m.material = (on ? lit : basic)[m.userData.mat];
       for (const m of dyn.meshes) m.material = on ? M.shop : M.shopBasic;
       kits.setMaterial(on ? M.shop : M.shopBasic); poleSet.setMaterial(on ? M.city : M.cityBasic);
+      if (extra && extra.setQuality) extra.setQuality(on);
       road.setReflection(reflection, bufW, bufH);
       M.glowRoad.color.setScalar(M.glow.color.r * (reflection > 0 ? 0.38 : 1));
     },

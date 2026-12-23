@@ -218,7 +218,28 @@ body.lowfx #fx{display:block}
 #bar{width:min(60vw,420px);height:8px;border-radius:6px;background:rgba(255,255,255,.1);border:1px solid rgba(255,179,214,.5);overflow:hidden;margin-top:1vh}
 #barFill{height:100%;width:0;background:linear-gradient(90deg,var(--pink),var(--gold));box-shadow:0 0 10px var(--pink);transition:width .15s}
 #start.ready #bar{display:none}
-#start:not(.ready) #modes{display:none}
+#start:not(.ready) #modes,#start:not(.ready) #pick,#start.pick #modes,#start.pick #records,#start:not(.pick) #pick{display:none}
+/* ---- STAGE 6: the track select: five neon cards ---- */
+#start.pick #logo{font-size:clamp(22px,9vh,60px);line-height:1.1}
+#start.pick #sub{display:none}
+#start.pick{gap:.8vh;background:radial-gradient(ellipse at center,rgba(7,5,26,.62),rgba(7,5,26,.9))}
+#pick{display:flex;flex-direction:column;align-items:center;gap:1.4vh;width:100%}
+#tracks{display:flex;gap:clamp(6px,1.1vw,14px);justify-content:center;align-items:stretch;width:min(97vw,1180px);padding:0 calc(6px + var(--sr)) 0 calc(6px + var(--sl));box-sizing:border-box}
+.card{--c:#19e3ff;flex:1 1 0;min-width:0;position:relative;display:flex;flex-direction:column;align-items:flex-start;gap:.5vh;text-align:left;cursor:pointer;touch-action:manipulation;
+  padding:clamp(6px,1.8vh,14px) clamp(7px,1vw,14px) clamp(6px,1.6vh,12px);min-height:clamp(120px,43vh,230px);border-radius:14px;border:2px solid var(--c);color:#fff;
+  background:linear-gradient(165deg,rgba(10,6,30,.82),rgba(10,6,30,.6));box-shadow:0 0 16px color-mix(in srgb,var(--c) 55%,transparent),inset 0 0 22px color-mix(in srgb,var(--c) 22%,transparent)}
+.card i.n{font:normal clamp(18px,7vh,40px) Bungee,system-ui,sans-serif;line-height:1;color:var(--c);text-shadow:0 0 12px var(--c);opacity:.9}
+.card b{font:400 clamp(10px,3.3vh,19px) Bungee,system-ui,sans-serif;letter-spacing:.04em;line-height:1.12;color:#fff;text-shadow:0 0 10px var(--c)}
+.card .pl{font:700 clamp(9px,2.7vh,15px) Kanit,system-ui,sans-serif;letter-spacing:.05em;color:var(--c)}
+.card small{font:700 clamp(8px,2.2vh,12px) Kanit,system-ui,sans-serif;line-height:1.25;color:#d8d2f0;opacity:.9;flex:1}
+.card em{font:normal clamp(8px,2.3vh,12px) Bungee,system-ui,sans-serif;letter-spacing:.05em;color:#fff3c4;text-shadow:0 0 8px #ffb020;white-space:nowrap}
+.card.cur{box-shadow:0 0 26px var(--c),inset 0 0 26px color-mix(in srgb,var(--c) 34%,transparent);transform:translateY(-.8vh)}
+.card:active:not(.soon){transform:scale(.97)}
+.card.soon{cursor:default;filter:saturate(.45) brightness(.62);border-style:dashed}
+.card.soon em{color:#d9fbff;text-shadow:0 0 8px var(--cyan)}
+#btnBack{font-size:clamp(10px,2.8vh,15px);padding:.7vh 2.4vw}
+#prog i.lapline{background:#ffe07a}
+body:not(.laps) #lapCell{display:none}
 #start{position:fixed;inset:0;z-index:10;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:1.2vh;text-align:center;
   background:radial-gradient(ellipse at center,rgba(12,6,30,.35) 0%,rgba(7,5,26,.86) 80%);transition:opacity .5s;padding:16px}
 #start:not(.ready){background:#07051a}
@@ -257,6 +278,7 @@ body.playing #build{display:none}
 <!-- top left: position (stage 5), race clock, best time -->
 <div id="hudTL" class="hud panel game-ui">
   <div class="cell race-only"><small>POS · อันดับ</small><b id="pos">—</b></div>
+  <div class="cell race-only" id="lapCell"><small>LAP · รอบ</small><b id="lap">1/1</b></div>
   <div class="cell race-only"><small>TIME · เวลา</small><b id="timer">0:00.0</b></div>
   <div class="cell race-only"><small>BEST · สถิติ</small><b id="best">—</b></div>
   <div class="cell free-only"><small>MODE · โหมด</small><b>FREE DRIVE</b></div>
@@ -304,8 +326,12 @@ body.playing #build{display:none}
   <p id="tap">กำลังโหลด · LOADING…</p>
   <div id="bar"><div id="barFill"></div></div>
   <div id="modes" class="row">
-    <button id="btnRace" class="big" type="button">RACE<small>แข่ง · ประตูจีน → สะพานหัน</small></button>
+    <button id="btnRace" class="big" type="button">RACE<small>แข่ง · เลือกสนาม</small></button>
     <button id="btnFree" class="big alt" type="button">FREE DRIVE<small>ขับเล่น</small></button>
+  </div>
+  <div id="pick">
+    <div id="tracks"></div>
+    <button id="btnBack" class="big sm alt" type="button">◀ BACK<small>กลับ</small></button>
   </div>
   <div id="records"></div>
 </div>

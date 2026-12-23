@@ -29,12 +29,12 @@ export const RULES = {
   position: [3000, 2000, 1200, 700, 300, 0], // stage 5: 1st..6th
   comboTime: 6, comboMax: 8,
   crashDv: 2.6,              // m/s of sudden velocity change that counts as a crash
-  timeBonus: 25, timePar: 150, // race finish: points per second under par
+  timeBonus: 25, timePar: 150, // race finish: points per second under par (a track sets its own par: desc.race.par)
 };
 const PL_HW = 0.72, PL_HL = 1.63;
 
 export function createScore(track, traffic, rivals = null) {
-  const main = track.main;
+  const main = track.main, PAR = track.desc.race.par ?? RULES.timePar;
   let mode = 'race', prevMs = null, cleanFrom = 0, cleanOk = true, tw = 0, twOn = false, dr = 0, drOn = false, crashCd = 0;
   const seen = new Map(); // vehicle -> { side, f, cd, gap, pend }
   const api = {
@@ -115,7 +115,7 @@ export function createScore(track, traffic, rivals = null) {
     /** race: a checkpoint was passed */
     checkpoint(ev, last = false) { if (cleanOk && !last) api.add('clean', RULES.clean, ev, {}); cleanOk = true; },
     finish(time, pos = 0) {
-      const timeBonus = Math.max(0, Math.round((RULES.timePar - time) * RULES.timeBonus / 10) * 10);
+      const timeBonus = Math.max(0, Math.round((PAR - time) * RULES.timeBonus / 10) * 10);
       const posBonus = pos > 0 ? RULES.position[pos - 1] || 0 : 0;
       return { points: api.points, timeBonus, posBonus, total: api.points + timeBonus + posBonus };
     },

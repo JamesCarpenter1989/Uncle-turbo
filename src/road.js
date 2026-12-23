@@ -93,8 +93,9 @@ function ribbon(path, lat0, lat1, step = 2) {
 
 export function buildRoad(scene, tex, M, track) {
   const mainGeo = ribbon(track.main, -track.main.halfRoad - 0.2, track.main.halfRoad + 0.2);
-  const sideGeo = mergeGeometries(track.paths.filter((p) => p !== track.main).map((p) =>
-    (p.kind === 'ring' ? ribbon(p, -p.circle.r, p.halfRoad + 0.2, 1) : ribbon(p, -p.halfRoad - 0.2, p.halfRoad + 0.2))), false);
+  const sides = track.paths.filter((p) => p !== track.main);
+  const sideGeo = sides.length ? mergeGeometries(sides.map((p) =>
+    (p.kind === 'ring' ? ribbon(p, -p.circle.r, p.halfRoad + 0.2, 1) : ribbon(p, -p.halfRoad - 0.2, p.halfRoad + 0.2))), false) : new THREE.BufferGeometry();
   const lay = (m, name) => { m.rotation.x = -Math.PI / 2; m.name = name; m.frustumCulled = false; scene.add(m); return m; };
 
   // Low-tier road
@@ -117,6 +118,12 @@ export function buildRoad(scene, tex, M, track) {
 
   return {
     wet, basic, wetSide, basicSide, look: ROAD,
+    /** Leaving this track: out of the scene, buffers and the reflection target freed. */
+    dispose() {
+      for (const m of [wet, basic, wetSide, basicSide]) scene.remove(m);
+      mainGeo.dispose(); if (sideGeo) sideGeo.dispose();
+      wet.dispose(); sideMat.dispose(); sideBasicMat.dispose();
+    },
     /** apply ROAD after changing it at runtime (debug / tuning) */
     applyLook() { u.uReflect.value = ROAD.reflect; u.uWet.value = ROAD.wet; u.uRough.value = ROAD.rough; },
     /** Show the plain road (true) or the reflecting one; returns a function that puts it back (probe captures). */

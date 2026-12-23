@@ -287,7 +287,8 @@ async function boot() {
     keepFree();
     started = true;
     audio.unlock(); // (a tap or a key press: the browser lets the sound start from here on)
-    if (trackTried !== desc.music && tracks.includes(desc.music)) { trackTried = desc.music; audio.playTrack(desc.music); } // (no file for this track yet: the placeholder beat plays)
+    if (trackTried !== desc.music && tracks.includes(desc.music)) { trackTried = desc.music; audio.playTrack(desc.music); }
+    else if (trackTried && trackTried !== desc.music) { trackTried = null; audio.stopTrack(); } // (no file for this track yet: the placeholder beat plays)
     audio.click(); audio.music(false); audio.music(true);
     game.mode = mode; game.result = null;
     setPaused(false);
@@ -589,7 +590,7 @@ async function boot() {
     post.setFx(yaba.boost, yaba.down, yaba.pulse, M.uTime.value, clamp((Math.abs(ctrl.speed) - 8) / 22, 0, 1));
     M.uTime.value += dt;
     M.uPlayer.value.set(ctrl.x, ctrl.z, ctrl.vx, ctrl.vz);
-    debug.chunksDrawn = city.update(camera, dt);
+    debug.chunksDrawn = city.update(camera, dt, traffic);
     if (!draw) return;
     renderer.info.reset();
     probes.update(dt, ctrl.x, ctrl.z, ctrl.vx, ctrl.vz);
@@ -629,6 +630,7 @@ async function boot() {
     audioState.speed = ctrl.speed; audioState.gas = ctrl.active ? Math.max(inp.gas, inp.auto ? 0.35 : 0) : 0; audioState.boost = yaba.boost;
     audioState.drift = ctrl.drifting && Math.abs(ctrl.speed) > 4 ? clamp(Math.abs(ctrl.slip) * 2.2, 0.25, 1) : 0;
     audioState.run = started && game.state !== 'menu';
+    audioState.rumble = city.extra && city.extra.rumble ? city.extra.rumble : 0; // (stage 6: a Skytrain overhead)
     audio.frame(dt, audioState);
 
     frames++; acc += dt;

@@ -122,7 +122,7 @@ export async function buildCity(scene, tex, M, track, onProgress = () => {}, D =
   // -- kits: the clutter that repeats (shop furniture per kind of shop, stall carts, utility poles) is modelled once per
   // variant and instanced (instances.js). The halos a kit throws are recorded when it is modelled and replayed, in the
   // street's frame, wherever one is placed.
-  const kits = new InstancedSet('kit', M.shop, 56), poleSet = new InstancedSet('pole', M.city, 40);
+  const kits = new InstancedSet('kit', M.shop, 56, true), poleSet = new InstancedSet('pole', M.city, 40, true);
   const makeKit = (set, batch, build) => {
     setFrame(null);
     const calls = [], rec = { glowV: (...a) => calls.push([0, a]), glowH: (...a) => calls.push([1, a]) };
@@ -526,7 +526,7 @@ export async function buildCity(scene, tex, M, track, onProgress = () => {}, D =
     city.add(G.box, { p: [side * 15.05, h + 0.9, 0], s: [10.2, 1.8, w + 0.2], color: crown, bright: 1.7, shade: 0 });
     city.add(G.box, { p: [side * 9.9, PH + 0.5, 0], s: [0.3, 1.0, w + 0.1], color: crown, bright: 1.5, shade: 0 });
     // the name over the door, facing the street; a tall blade sign on the corner for the hotel
-    signs.add(G.plane, { p: [side * 6.86, 4.98, 0], r: face, s: [hotel ? 5.6 : 4.2, hotel ? 1.6 : 1.2, 1], uv: hotel ? SD.hotel : pick(R, Hs).uv, bright: 1.3 });
+    (hotel ? signs : signB).add(G.plane, { p: [side * 6.86, 4.98, 0], r: face, s: [hotel ? 5.6 : 4.2, hotel ? 1.6 : 1.2, 1], uv: hotel ? SD.hotel : pick(R, Hs).uv, bright: 1.3 });
     city.add(G.box, { p: [side * 6.95, 4.98, 0], s: [0.14, hotel ? 1.8 : 1.4, hotel ? 5.8 : 4.4], color: 0x100e16 });
     if (hotel) {
       // (stage 3: the blade reads downwards, a letter at a time, from both sides)
@@ -932,7 +932,7 @@ export async function buildCity(scene, tex, M, track, onProgress = () => {}, D =
   // rooftop signs (real geometry -> parallax as you drive), in front of the painted far skyline.
   // ===========================================================================
   {
-    const R = rng(1888), b = towers, cb = city;
+    const R = rng(1888), b = towers, cb = city, SKY_H = D && D.skyline ? D.skyline.h : 1, SKY_OUT = main.wall - 10; // (a wider road: the rows stand that much further out)
     /** Is the footprint (half extents hx across, hz along a street heading h) clear of every road and of the temple? Sampled every ~4 m. */
     const free = (x, z, hx, hz, h) => {
       if ((x - TEMPLE.x) ** 2 + (z - TEMPLE.z) ** 2 < (Math.max(hx, hz) + 24) ** 2) return false;
@@ -968,7 +968,7 @@ export async function buildCity(scene, tex, M, track, onProgress = () => {}, D =
     for (const side of [-1, 1]) {
       // mid-rise apartment blocks just behind the shophouses, some with rooftop neon signs
       for (let s = 10, i = 0; s < main.len + 20; s += 17 + R() * 14, i++) {
-        const w = 11 + R() * 7, h = 20 + R() * 20, lat = side * (23 + R() * 5), [x, z] = main.w(lat, s), tint = pick(R, [0xffe0c8, 0xd0dcff, 0xffd0e8]), sign = i % 2 === 0, r0 = R(), def = Hs[Math.floor(R() * Hs.length)];
+        const w = 11 + R() * 7, h = (20 + R() * 20) * SKY_H, lat = side * (main.wall + 13 + R() * 5), [x, z] = main.w(lat, s), tint = pick(R, [0xffe0c8, 0xd0dcff, 0xffd0e8]), sign = i % 2 === 0, r0 = R(), def = Hs[Math.floor(R() * Hs.length)];
         if (!free(x, z, 5, w / 2, main.at(s, _o).h)) continue;
         const ss = s;
         job(main, s, () => {
@@ -976,7 +976,7 @@ export async function buildCity(scene, tex, M, track, onProgress = () => {}, D =
           slab(lat, 0, 0, 10, w, h, 0.75, tint);
           if (sign) {
             const sw = 8.5, sh = 5, sx = lat - side * 2, sy = h + sh / 2 + 1.2;
-            signs.add(G.plane, { p: [sx, sy, w / 2 - 1], s: [sw, sh, 1], uv: def.uv, bright: 1.25 });
+            signB.add(G.plane, { p: [sx, sy, w / 2 - 1], s: [sw, sh, 1], uv: def.uv, bright: 1.25 });
             cb.add(G.box, { p: [sx, sy, w / 2 - 1.2], s: [sw + 0.4, sh + 0.4, 0.3], color: 0x08080c });
             for (const fx of [-3, 0, 3]) cb.add(G.box, { p: [sx + fx, h + 0.6, w / 2 - 1.4], s: [0.2, 1.4, 0.2], color: 0x101018 });
             glowV(sx, sy, w / 2 - 0.9, sw * 2, sh * 2, def.glow, 0.2);
@@ -987,7 +987,7 @@ export async function buildCity(scene, tex, M, track, onProgress = () => {}, D =
       // three rows of towers, further and taller
       for (const [dist, hMin, hVar, step] of [[44, 40, 60, 30], [78, 60, 90, 38], [120, 80, 130, 52]]) {
         for (let s = -40; s < main.len + 60; s += step * (0.7 + R() * 0.6)) {
-          const lat = side * (dist + R() * 26), [x, z] = main.w(lat, s), w = 15 + R() * 14, d = 15 + R() * 14, h = hMin + R() * hVar, st = Math.floor(R() * 4), h0 = main.at(s, _o).h;
+          const lat = side * (dist + SKY_OUT + R() * 26), [x, z] = main.w(lat, s), w = 15 + R() * 14, d = 15 + R() * 14, h = (hMin + R() * hVar) * SKY_H, st = Math.floor(R() * 4), h0 = main.at(s, _o).h;
           if (!free(x, z, w / 2, d / 2, h0)) continue;
           job(main, s, () => { frameAt(x, z, h0); add(w, d, h, 1.0 + dist / 120, st); });
         }
@@ -1052,7 +1052,7 @@ export async function buildCity(scene, tex, M, track, onProgress = () => {}, D =
       const keep = new Set(Object.values(M));
       group.traverse((o) => {
         if (o.geometry) o.geometry.dispose();
-        if (o.isInstancedMesh) o.dispose();
+        if (o.isInstancedMesh || o.isBatchedMesh) o.dispose();
         if (o.material && !keep.has(o.material) && !o.material.userData.shared) o.material.dispose();
       });
       if (extra && extra.dispose) extra.dispose();
@@ -1060,9 +1060,9 @@ export async function buildCity(scene, tex, M, track, onProgress = () => {}, D =
     physics: { chunks, props: dynItems }, // per chunk: statics [...], props [indices into dynItems]
     dyn,                                  // instanced scatter props: dyn.sync(physicsProps)
     /** Per frame: draw only the chunks near the camera (the frustum test is three.js's own, from each mesh's bounding sphere). */
-    update(camera, dt = 0) {
+    update(camera, dt = 0, traffic = null) {
       const cx = camera.position.x, cz = camera.position.z;
-      if (extra && extra.update) extra.update(dt, camera);
+      if (extra && extra.update) extra.update(dt, camera, traffic);
       let n = 0;
       for (const c of chunks) {
         const d = Math.hypot(c.x - cx, c.z - cz) - c.r, m = c.meshes;

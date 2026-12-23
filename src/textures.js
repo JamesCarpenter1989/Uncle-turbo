@@ -453,7 +453,7 @@ const HSIGNS = [
   { a: '旅社 HOTEL', b: 'โรงแรม', bg: '#0a0620', fg: CYAN, fg2: PINK, edge: CYAN, glow: 0x2ff3ff },
 ];
 
-function drawVSign(c, x, y, s) {
+export function drawVSign(c, x, y, s) {
   const W = 200, H = 700;
   c.save(); c.translate(x, y); c.beginPath(); c.rect(0, 0, W, H); c.clip();
   c.fillStyle = s.bg; c.fillRect(0, 0, W, H);
@@ -476,7 +476,7 @@ function drawVSign(c, x, y, s) {
   if (s.sub) { fit(c, s.sub, W - 60, 60); neonText(c, s.sub, W / 2, H - 100, WHITE, 14, 0.2); }
   c.restore();
 }
-function drawHSign(c, x, y, s) {
+export function drawHSign(c, x, y, s) {
   const W = 512, H = 300;
   c.save(); c.translate(x, y); c.beginPath(); c.rect(0, 0, W, H); c.clip();
   c.fillStyle = s.bg; c.fillRect(0, 0, W, H);

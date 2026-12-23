@@ -151,7 +151,7 @@ export function createHud({ settings }) {
       if (e.type === 'score') {
         const n = NAMES[e.kind] || ['', e.kind.toUpperCase(), ''];
         let en = n[1];
-        if (e.kind === 'near') en = (e.close ? 'SUPER CLOSE!' : n[1]) + (e.cut ? ' + CUT UP' : '');
+        if (e.kind === 'near') en = e.headOn ? 'HEAD-ON MISS!' : (e.close ? 'SUPER CLOSE!' : n[1]) + (e.cut ? ' + CUT UP' : '');
         if (e.secs) en += ' ' + e.secs.toFixed(1) + 's';
         push(n[2], n[0], en, e.pts, e.mult);
       } else if (e.type === 'pickup') push('pickup', 'เก็บยา!', 'YABA +1', 0, 1);

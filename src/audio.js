@@ -36,7 +36,7 @@ const LEAD = [[0, 4, 440], [0, 7, 523.25], [0, 10, 587.33], [1, 2, 659.25], [1, 
 
 export function createAudio() {
   let ctx = null, master = null, sfx = null, musicBus = null, noiseBuf = null, lastAt = -1, live = 0;
-  let eng = null, sq = null, rush = null;
+  let eng = null, sq = null, rush = null, rail = null;
   let sound = true, musicVol = 0.6;
   // music scheduler
   let mNext = 0, mStep = 0, mOn = false;
@@ -105,6 +105,17 @@ export function createAudio() {
       n.connect(bp); bp.connect(g); g.connect(sfx);
       rush = { bp, g };
     }
+    // stage 6: a Skytrain overhead: a low rumble of noise with the clatter of the rail joints in it
+    {
+      const n = loopNoise(), lp = ctx.createBiquadFilter(), g = ctx.createGain(), am = ctx.createGain(), lfo = ctx.createOscillator(), depth = ctx.createGain();
+      const hum = ctx.createOscillator(), hg = ctx.createGain();
+      lp.type = 'lowpass'; lp.frequency.value = 220; lp.Q.value = 0.8; g.gain.value = 0; am.gain.value = 0.7;
+      lfo.type = 'square'; lfo.frequency.value = 5.5; depth.gain.value = 0.3;
+      hum.type = 'sawtooth'; hum.frequency.value = 58; hg.gain.value = 0.16;
+      n.connect(lp); hum.connect(hg); hg.connect(lp); lp.connect(am); lfo.connect(depth); depth.connect(am.gain); am.connect(g); g.connect(sfx);
+      lfo.start(); hum.start();
+      rail = { lp, g, hum };
+    }
   };
   // ---- music ----
   const note = (at, k, bar, step) => {
@@ -167,6 +178,8 @@ export function createAudio() {
       sq.bp.frequency.setTargetAtTime(1900 + sp * 28 + Math.sin(t * 13) * 120, t, 0.04);
       rush.g.gain.setTargetAtTime(run ? s.boost * 0.34 : 0, t, 0.1);
       rush.bp.frequency.setTargetAtTime(700 + sp * 30, t, 0.1);
+      const rb = s.rumble || 0; // (0..1: how close the train is)
+      rail.g.gain.setTargetAtTime(run ? rb * rb * 0.5 : 0, t, 0.15); rail.lp.frequency.setTargetAtTime(160 + rb * 420, t, 0.2); rail.hum.frequency.setTargetAtTime(52 + rb * 22, t, 0.3);
       if (mOn && run && !trackEl && musicVol > 0) schedule();
       if (trackEl && mOn) { try { if (!s.run && !trackEl.paused) trackEl.pause(); else if (run && trackEl.paused && musicVol > 0) trackEl.play().catch(() => {}); } catch (e) { /* ignore */ } }
     },

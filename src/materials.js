@@ -119,8 +119,13 @@ vec2 utRot(vec2 p, float a) { float c = cos(a), s = sin(a); return vec2(p.x * c 
     }
     {                                    // the tuk-tuk is coming: jump clear (sideways, with a little hop), then wander back
       // (people are instanced clusters: bring the tuk-tuk into the cluster's own space)
-      mat3 rt = transpose(mat3(instanceMatrix));
-      vec2 pl = (rt * (vec3(uPlayer.x, 0.0, uPlayer.y) - instanceMatrix[3].xyz)).xz;
+      #ifdef USE_BATCHING
+        mat4 utIM = batchingMatrix;   // (stage 6: the crowd is one BatchedMesh; the cluster's matrix comes from its texture)
+      #else
+        mat4 utIM = instanceMatrix;
+      #endif
+      mat3 rt = transpose(mat3(utIM));
+      vec2 pl = (rt * (vec3(uPlayer.x, 0.0, uPlayer.y) - utIM[3].xyz)).xz;
       vec2 pv = (rt * vec3(uPlayer.z, 0.0, uPlayer.w)).xz;
       vec2 me = vec2(anim.x + wx, wz);
       float fast = clamp(length(pv) / 8.0, 0.0, 1.0);

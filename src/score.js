@@ -21,7 +21,7 @@
 //   COMBO         every bonus raises the multiplier (x1..x8) for `comboTime` s; a crash drops it to x1 and voids the
 //                 two-wheel / drift bonus being built.
 export const RULES = {
-  near: 100, nearGap: 1.15, nearSpeed: 3.5, cutUp: 60,
+  near: 100, nearGap: 1.15, nearSpeed: 3.5, cutUp: 60, headOn: 1.5, // (headOn: x for a near miss with oncoming traffic, two-way roads)
   twoWheel: 80, twoWheelMin: 0.4,
   drift: 50, driftMin: 0.5, driftSpeed: 6,
   red: 250, pill: 150, clean: 200, cleanFree: 150,
@@ -34,7 +34,7 @@ export const RULES = {
 const PL_HW = 0.72, PL_HL = 1.63;
 
 export function createScore(track, traffic, rivals = null) {
-  const main = track.main, PAR = track.desc.race.par ?? RULES.timePar;
+  const main = track.main, PAR = track.desc.race.par ?? RULES.timePar, twoWay = !!track.opp;
   let mode = 'race', prevMs = null, cleanFrom = 0, cleanOk = true, tw = 0, twOn = false, dr = 0, drOn = false, crashCd = 0;
   const seen = new Map(); // vehicle -> { side, f, cd, gap, pend }
   const api = {
@@ -56,7 +56,7 @@ export function createScore(track, traffic, rivals = null) {
     crash(ev) {
       if (crashCd > 0) return;
       crashCd = 0.8; api.crashes++; cleanOk = false; tw = dr = 0; twOn = drOn = false;
-      for (const s of seen.values()) { s.pend = 0; s.cd = 2; }
+      for (const s of seen.values()) { s.pend = 0; s.cd = 2; s.headOn = false; }
       const lost = api.mult > 1;
       api.mult = 1; api.comboLeft = 0;
       ev.push({ type: 'crash', lost });
@@ -87,10 +87,19 @@ export function createScore(track, traffic, rivals = null) {
         if (s.has && s.cd <= 0 && s.f < mid && f >= mid && rel > RULES.nearSpeed && gap < RULES.nearGap && gap > -0.25 && sp > 6) {
           s.cd = 5; s.pend = 0.45; s.gap = gap; // paid a moment later: only if they did not touch after all
         }
+        // stage 6, two-way roads only: squeezing past something coming the other way (ahead of its nose -> behind its tail, closing fast)
+        if (twoWay && s.has && s.cd <= 0 && s.f > mid && f <= mid && rel < -9 && gap < RULES.nearGap && gap > -0.25 && sp > 6) {
+          s.cd = 5; s.pend = 0.45; s.gap = gap; s.headOn = true;
+        }
         if (s.pend > 0 && (s.pend -= dt) <= 0) {
-          const cut = v.plT > 0 && v.plT < 1.2 && f > 0 && Math.abs(l) < v.hw + 0.9; // it now has the tuk-tuk right in front of it
-          api.add('near', RULES.near * (s.gap < 0.45 ? 1.5 : 1) + (cut ? RULES.cutUp : 0), ev, { close: s.gap < 0.45, cut, vehicle: v.kind });
-          if (cut) api.counts.cutUp++;
+          if (s.headOn) { // (stage 6)
+            s.headOn = false;
+            api.add('near', RULES.near * RULES.headOn, ev, { close: s.gap < 0.45, headOn: true, vehicle: v.kind });
+          } else {
+            const cut = v.plT > 0 && v.plT < 1.2 && f > 0 && Math.abs(l) < v.hw + 0.9; // it now has the tuk-tuk right in front of it
+            api.add('near', RULES.near * (s.gap < 0.45 ? 1.5 : 1) + (cut ? RULES.cutUp : 0), ev, { close: s.gap < 0.45, cut, vehicle: v.kind });
+            if (cut) api.counts.cutUp++;
+          }
         }
         s.f = f; s.has = true;
       }

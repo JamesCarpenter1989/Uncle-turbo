@@ -23,6 +23,7 @@
 //     or turning in); some movers turn off. Zebras away from junctions run their own little phase.
 //   * Soi Texas: a few slow motorbikes up and down, and people wandering across.
 import * as THREE from 'three';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { Batch, G, rng } from './kit.js';
 import { buildModels } from './vehicles.js';
 import { buildTukTuk, spinWheels } from './tuktuk.js';
@@ -140,6 +141,14 @@ export function buildTraffic(scene, tex, M, track, city, audio) {
   };
   const makeTuk = (colors) => {
     const g = buildTukTuk(M, tex, { banner: 'rivalBanner', plate: 'plateTaxi', stripes: 'rivalStripes', lettering: 'rivalLettering', ...colors });
+    { // stage 6: three draws fewer for each: the steering column rides in the shell's mesh, the lamp halos in the road glow's (as the rivals' do)
+      const ud = g.userData, shell = ud.body.children.find((o) => o.name === 'shell'), st = ud.steer.children.find((o) => o.name === 'steering');
+      st.geometry.translate(0, 0, ud.steer.position.z);
+      const merged = mergeGeometries([shell.geometry, st.geometry], false);
+      if (merged) { shell.geometry.dispose(); st.geometry.dispose(); shell.geometry = merged; ud.steer.remove(st); } else st.geometry.translate(0, 0, -ud.steer.position.z);
+      const gg = mergeGeometries([ud.glow.geometry, ud.halo.geometry], false);
+      if (gg) { ud.glow.geometry.dispose(); ud.halo.geometry.dispose(); ud.glow.geometry = gg; ud.body.remove(ud.halo); }
+    }
     g.visible = false; scene.add(g);
     g.traverse((o) => { if (o.isMesh && !/^(body|shell|glow|halo)/.test(o.name)) o.layers.set(1); }); // the small parts stay out of the road reflection
     const K = KIND.tuk;
@@ -1032,7 +1041,7 @@ export function buildTraffic(scene, tex, M, track, city, audio) {
         if (v.freeze > 0) v.freeze -= dt; // (touching the tuk-tuk: hold still, do not swing through it)
         stepMan(v, dt);
       } else if (v.way) driveMain(v, dt);
-      else { driveSide(v, dt); if (v.path.kind === 'soi') nSoi++; else nCross++; }
+      else { const soi = v.path.kind === 'soi'; driveSide(v, dt); if (soi) nSoi++; else nCross++; }
       if (v.still > maxStill && v.why !== 'signal' && v.why !== 'player') maxStill = v.still;
     }
     // bumped by the tuk-tuk: stop, hazards on, a long horn; then carry on

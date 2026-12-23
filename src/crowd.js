@@ -10,7 +10,8 @@ export const WALK_RANGE = 12; // m either side of the cluster's centre that a st
 
 export function buildCrowd(tex, M) {
   const PT = tex.people.rects;
-  const set = new InstancedSet('crowd', M.people, 72);
+  const set = new InstancedSet('crowd', M.people, 72, true);
+  set.cull = false; // (people stroll away from where their cluster stands: no per-cluster frustum test)
   const kinds = {};
   const make = (kind, n, seed, fn) => {
     kinds[kind] = [];
@@ -51,6 +52,15 @@ export function buildCrowd(tex, M) {
   make('vendor', 2, 53, (b, R) => {
     addPerson(b, 0, 0, Math.PI, R, { apron: true, pose: 'down', hat: R() < 0.6 ? 'cap' : null, hatColor: 0xf0f0f0, legs: 'long', anim: [0, 0, R() * 6.28, 0] });
     return 1;
+  });
+  // stage 6: motorbike-taxi riders waiting at their stand, in the orange vests of the "win" (x = along the kerb)
+  make('win', 2, 71, (b, R, v) => {
+    const n = 2 + v;
+    for (let i = 0; i < n; i++) {
+      const x = (R() - 0.5) * 0.5, z = -1.3 + i * 1.25 + (R() - 0.5) * 0.3;
+      addPerson(b, x, z, Math.PI / 2 + (R() - 0.5) * 0.9, R, { female: false, top: 'singlet', shirt: 0xff6a10, legs: 'long', pants: 0x26262e, pose: i % 2 ? 'phone' : 'hip', hat: i === 0 ? 'cap' : null, hatColor: 0xff6a10, anim: [x, z, R() * 6.28, 0] });
+    }
+    return n;
   });
 
   return {

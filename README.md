@@ -5,6 +5,42 @@ Built with Three.js + Rapier, played in the browser (phone landscape + gamepad),
 
 ## Status
 
+**Stage 6a · tracks: the framework, the track select, and Sukhumvit** (`src/tracks/`, `src/districts/`):
+
+- **Track select**: RACE / FREE DRIVE now opens five neon cards (name, Thai name, tagline, your best time and place).
+  **1 Dragon Gold Run · Yaowarat** and **2 Skytrain Sprint · Sukhumvit** are playable; Monument Loop · Khao San,
+  Golden Bridge · Rama VIII and Victory Circle · Victory Monument say COMING SOON. Keys: arrows + Enter, Esc = back.
+  The track played last stands behind the menu at the next visit (`?track=sukhumvit` forces one).
+- **A track is a description** (`src/tracks/<id>.js`, plain data; `tracks/index.js` lists them and loads one when its card
+  is tapped, behind the loading bar):
+  `roads` (main spline with `lanes`, `halfRoad`, `sidewalk`, `oneWay` / `twoWay`; `ring`; `shortcuts[]` with where they
+  leave and rejoin; `cross[]`), `marks` (named places), `race` (start, finish or `laps`, checkpoints, grid slots, par),
+  `median` (two-way roads), `rivals` (their lines across the road, kerbs, where they take a shortcut, where they park after
+  the flag), `traffic` (density per mode and per side, lane slots, the fleet, parked vehicles, red-light phases, bus stops,
+  shortcut bikes), `pills`, `music`, and `district` (which dressing builds the city, fog, stations ...). Places are
+  written as metres or `{ mark, off }` / `{ z }` / `{ start: n }` / `{ finish: n }` (`track.sOf`).
+  `track.js`, `traffic.js`, `rivals.js`, `yaba.js`, `score.js`, `hud.js` and `city.js` read everything from it; bests are
+  kept per track (`ut-best-<key>` ...). Lap races are in the framework (a closed main road + `race.laps`: lap counter in
+  the HUD, checkpoints and progress over every lap, rivals count laps) for the loop tracks to come.
+- **One world at a time**: the route, the city, its traffic, pills, rivals, the physics world and the score are built when
+  a track is chosen and disposed when another is (GPU buffers freed; the shared atlases and materials stay).
+  `__UT.selectTrack(id)` / `__UT.choose(id, mode)` from the console.
+- **Skytrain Sprint · ถนนสุขุมวิท** (`tracks/sukhumvit.js`, `districts/sukhumvit.js`, `districts/suktex.js`): ~1.37 km from
+  **Nana** station east to the finish just past the **Asok** junction. A TWO-WAY road: the race runs down the left
+  (three lanes), the oncoming traffic comes up the far side of the median, in its own mirrored road coordinates
+  (`track.opp`), so the same drivers work both ways. The **Skytrain viaduct** stands on the median on instanced concrete
+  pillars; where the median **opens** (six stretches, chevrons on the road) there is no barrier: slalom between the pillars
+  into the oncoming lanes (pills over there, and a HEAD-ON MISS bonus) and back. Lit **trains** run along the viaduct both
+  ways with a rumble; **Nana** and **Asok** stations span the road with stairs and lit name boards. **Soi Rodeo**, a lane of
+  neon arches and bar signs (made-up names), cuts the inside of the road's long bow from the left kerb (~50 m shorter).
+  Glass towers, condos, a hotel, ZIP MART convenience stores, LED billboards, motorbike-taxi stands with riders in orange
+  vests, neon soi entrances, and the JETWAY mall with its departures-board screen on the Asok corner (all original: no
+  real brands). **Asok** is a big junction: floodlit, signal masts whose lamps follow the phase, heavy cross traffic.
+- **Fewer draw calls**: shop furniture, stalls, people and utility poles (5 to 24 variants each) are each ONE three.js
+  `BatchedMesh` now (one multi-draw instead of a draw per variant), and a traffic tuk-tuk is three draws lighter.
+  Ultra in a race: Yaowarat ~190-215 (was ~210-265), Sukhumvit ~190-205. Same geometry, same materials, same picture.
+
+
 **Stage 4 · HUD, touch controls, the Yaba boost, scoring, sound** (`src/hud.js`, `input.js`, `settings.js`, `yaba.js`,
 `score.js`, `audio.js`):
 
@@ -89,7 +125,7 @@ Stage 1 driving, unchanged: the tuk-tuk is a real three-wheeler
 - Kerbs can be mounted, poles / carts / shop fronts are solid, traffic shoves you, stools, tables and bins scatter,
   pedestrians jump out of the way.
 
-Debug: `window.__UT` (`track`, `loc` = where the tuk-tuk is on the route, `game`, `city.chunks`, `phys`, `TUNE`,
+Debug: `window.__UT` (`track` (+ `track.desc`), `loc` = where the tuk-tuk is on the route, `game`, `city.chunks`, `phys`, `TUNE`,
 `bootMs`, `manual` + `advance(dt, input, draw)` to step it by hand, `cam` for a fixed camera in road space).
 
 Tuning: `TUNE` at the top of `src/controller.js` (CoG height, grip, drift, lift, steering assists). It is live:

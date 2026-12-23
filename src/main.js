@@ -1,4 +1,5 @@
-// main.js — boot (progressive, behind a loading bar), game loop, race / free-drive flow, chase camera, temporary HUD.
+// main.js — boot (progressive, behind a loading bar), game loop, race / free-drive flow, chase camera, and the glue between
+// the HUD, the Yaba boost, the scoring and the sound (stage 4).
 //
 // Module map (stage 1 notes in each file):
 //   kit.js        geometry batching helpers (merge everything -> few draw calls)
@@ -13,7 +14,12 @@
 //   props.js      instanced stools / tables / bins that follow their physics bodies
 //   vehicles.js   taxis, private cars, bus, songthaew, motorbike: the MODELS (lofted bodies)
 //   traffic.js    STAGE 3: the drivers (car-following, lane changes, kerb stops, junction phases), the pool, people crossing
-//   audio.js      STAGE 3: placeholder horns (Web Audio, unlocked on the first tap)
+//   audio.js      the audio manager: synthesised engine, tyres, thuds, boost, heartbeat, horns, a placeholder 3cha beat,
+//                 and playTrack(name) for the real MP3s (assets/music/<name>.mp3, listed in assets/music/tracks.json)
+//   hud.js        STAGE 4: the HUD (race read-outs, minimap, speed, Yaba meter, popups, finish + pause / settings sheets)
+//   settings.js   STAGE 4: the player's settings, kept in localStorage
+//   yaba.js       STAGE 4: pills on the road, the boost and the comedown (YABA = its tuning)
+//   score.js      STAGE 4: near misses, two wheels, drifts, red lights, clean sections, the combo (RULES = its tuning)
 //   parts.js      wheels shared by every vehicle
 //   human.js      people: sculpted head, textured pedestrians / passengers (walk rig in materials.js)
 //   somchai.js    the hero driver, on his own atlas
@@ -22,7 +28,7 @@
 //   vehtex.js     vehicle atlas: albedo + detail (normal / roughness) map
 //   probe.js      environment probes of the real street (fixed + live on Ultra)
 //   road.js       wet road: planar reflection (High/Ultra) or plain (Low)
-//   input.js      touch / keyboard / gamepad
+//   input.js      touch (two thumbs) / keyboard / gamepad
 //   post.js       MSAA scene target, bloom, tone mapping, grain, quality tiers
 import * as THREE from 'three';
 import RAPIER from '@dimforge/rapier3d-compat';
@@ -38,6 +44,10 @@ import { createAudio } from './audio.js';
 import { createInput } from './input.js';
 import { createPost, QUALITY, TIERS, LOOK } from './post.js';
 import { createProbes } from './probe.js';
+import { loadSettings, store } from './settings.js';
+import { createHud } from './hud.js';
+import { createYaba, YABA } from './yaba.js';
+import { createScore, RULES } from './score.js';
 
 const $ = (id) => document.getElementById(id);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -99,7 +109,9 @@ async function boot() {
   const t2 = performance.now();
   progress(0.92, 'กำลังปล่อยรถ · TRAFFIC…');
   await breathe();
+  const settings = loadSettings();
   const audio = createAudio();
+  audio.set({ sound: settings.sound, music: settings.music });
   const traffic = buildTraffic(scene, tex, M, track, city, audio);
   const player = buildTukTuk(M, tex); // "Neon Tiger"
   scene.add(player);
@@ -110,9 +122,15 @@ async function boot() {
     chunks: city.physics.chunks, props: city.physics.props, traffic: traffic.list, start: track.start,
     roadHeading: (x, z, h) => track.roadHeading(x, z, h, loc.path),
     recoverSpot: (x, z, h) => track.recoverSpot(x, z, h, loc.path),
+    onStep: (h) => traffic.step(h), // the drivers move in the physics' own fixed steps (what is drawn is the blend, like the tuk-tuk)
   });
   const ctrl = phys.ctrl;
-  const input = createInput(window, { buttons: { gas: $('btnGas'), brake: $('btnBrake'), drift: $('btnDrift'), auto: $('btnAuto') } });
+  const input = createInput(window, { settings, pad: $('steerPad'), buttons: { gas: $('btnGas'), brake: $('btnBrake'), drift: $('btnDrift'), yaba: $('btnYaba') } });
+  const yaba = createYaba(scene, track, traffic, player);
+  const score = createScore(track, traffic);
+  const hud = createHud({ track, traffic, settings, yaba, score });
+  /** Haptics, where the phone has them and the player wants them. (Browsers may refuse: never let that throw.) */
+  const buzz = (pattern) => { if (!settings.vibrate) return; try { if (navigator.vibrate) navigator.vibrate(pattern); } catch (e) { /* refused */ } };
   // free the WASM world when the page goes away (and start clean if the browser brings the page back from its cache)
   let dead = false;
   window.addEventListener('pagehide', () => { if (!dead) { dead = true; phys.dispose(); } });
@@ -135,8 +153,7 @@ async function boot() {
 
   // ---- quality tiers: Ultra (default) / High / Low ---------------------------
   // ?q=ultra|high|low in the URL forces a tier and switches the auto step-down off.
-  let slowSeconds = 0;
-  const qBtn = $('quality');
+  let slowSeconds = 0, inSet = false;
   const forced = new URLSearchParams(location.search).get('q');
   const setQuality = (q, save = true) => {
     post.setQuality(q);
@@ -144,17 +161,18 @@ async function boot() {
     city.setQuality({ lit: s.lit, reflection: s.reflection, bufW: bw, bufH: bh });
     M.setVehicleQuality(s.lit);
     probes.setLive(s.probe, ctrl.x, ctrl.z);
-    qBtn.textContent = 'Quality: ' + s.label;
     $('grainless').hidden = s.post;
-    if (save) { try { localStorage.setItem('ut-quality-v2', q); } catch (e) { /* private mode */ } }
+    document.body.classList.toggle('lowfx', !s.post); // no post pass on Low: the boost / comedown tint is CSS there
+    settings.tier = q; // (the panel shows the tier in use; it is saved only when the player chose it)
+    inSet = true; if (save) settings.set('quality', q); else settings.notify('tier'); inSet = false;
   };
-  let saved = null;
-  try { saved = localStorage.getItem('ut-quality-v2'); } catch (e) { /* ignore */ }
-  let autoStep = !(forced && QUALITY[forced]);   // step down a tier if the phone cannot hold ~50 fps
-  setQuality(forced && QUALITY[forced] ? forced : QUALITY[saved] ? saved : 'ultra', false);
-  qBtn.addEventListener('click', () => { // Ultra -> High -> Low -> Ultra
-    setQuality(TIERS[(TIERS.indexOf(post.quality) + TIERS.length - 1) % TIERS.length]);
-    slowSeconds = 0;
+  let autoStep = !(forced && QUALITY[forced]) && !settings.quality;   // step down a tier if the phone cannot hold ~50 fps (until the player picks one)
+  setQuality(forced && QUALITY[forced] ? forced : QUALITY[settings.quality] ? settings.quality : 'ultra', false);
+  let redraw = false; // a frame is owed while paused (the quality changed behind the pause sheet)
+  settings.on((k, v) => {
+    if (k === 'quality' && !inSet) { setQuality(v); autoStep = false; slowSeconds = 0; redraw = true; }
+    else if (k === 'sound' || k === 'music') audio.set({ sound: settings.sound, music: settings.music });
+    else if (k === 'steer') input.releaseAll();
   });
   const onResize = () => { post.resize(); const s = post.settings, [bw, bh] = post.buffer; city.setQuality({ lit: s.lit, reflection: s.reflection, bufW: bw, bufH: bh }); };
   window.addEventListener('resize', onResize);
@@ -162,11 +180,20 @@ async function boot() {
 
   // ---- race / free drive -----------------------------------------------------------------------
   // menu -> countdown (3-2-1-ไป!) -> racing -> finished (time, race again) ; or free (no clock, no finish)
-  const game = { state: 'menu', mode: 'race', time: 0, cp: 0, prevS: null, progress: 0, count: 0, best: null, lost: 0, finishedAt: 0 };
-  try { const b = parseFloat(localStorage.getItem('ut-best-yaowarat-v1')); if (b > 0) game.best = b; } catch (e) { /* private mode */ }
-  const startEl = $('start'), countEl = $('count'), timerEl = $('timer'), progEl = $('progFill'), finishEl = $('finish'), raceHud = $('race');
-  const fmt = (t) => { const m = Math.floor(t / 60), sec = t - m * 60; return m + ':' + (sec < 10 ? '0' : '') + sec.toFixed(2); };
-  let started = false;
+  const game = { state: 'menu', mode: 'race', time: 0, cp: 0, prevS: null, progress: 0, count: 0, best: null, bestScore: 0, bestFree: 0, lost: 0, finishedAt: 0, paused: false, result: null };
+  { const b = parseFloat(store.get('ut-best-yaowarat-v1')); if (b > 0) game.best = b;
+    const sc = parseInt(store.get('ut-bestscore-yaowarat-v1'), 10); if (sc > 0) game.bestScore = sc;
+    const sf = parseInt(store.get('ut-bestscore-free-v1'), 10); if (sf > 0) game.bestFree = sf; }
+  hud.records(game.best, game.bestScore, game.bestFree);
+  const startEl = $('start'), countEl = $('count');
+  const events = []; // this frame's score / pickup / crash events (score.js, yaba.js) -> HUD, sound, haptics
+  let started = false, tracks = [], trackTried = false;
+  // the real music, when it arrives: list the file names (without .mp3) in assets/music/tracks.json; 'race' is the race track
+  fetch('assets/music/tracks.json').then((r) => (r.ok ? r.json() : [])).then((l) => { if (Array.isArray(l)) tracks = debug.tracks = l; }).catch(() => {});
+  /** FREE DRIVE has no finish: its best score is kept whenever the drive ends (menu, restart, pause, leaving the page). */
+  const keepFree = () => {
+    if (game.mode === 'free' && score.points > game.bestFree) { game.bestFree = score.points; store.set('ut-bestscore-free-v1', game.bestFree); hud.records(game.best, game.bestScore, game.bestFree); }
+  };
   const goFullscreen = () => {
     // Fullscreen + landscape lock where the browser allows it (Android Chrome does; iOS refuses).
     try {
@@ -187,13 +214,19 @@ async function boot() {
     game.time = 0; game.cp = 0; game.prevS = track.mainS(loc); game.progress = 0; game.lost = 0;
     cam.snap = true;
     if (probes.live) probes.snap(st.x, st.z);
-    timerEl.textContent = fmt(0); progEl.style.width = '0%';
+    yaba.reset(game.mode); score.reset(game.mode); hud.reset(game.mode); events.length = 0;
+    phys.vmax = phys.VMAX; ctrl.boost = 0;
+    fx.crashes = traffic.stats.crashes; fx.rolled = false; fx.recovers = ctrl.rollovers;
   };
   const begin = (mode) => {
+    keepFree();
     started = true;
-    audio.unlock(); // (a tap or a key press: the browser lets the horns sound from here on)
-    game.mode = mode;
-    startEl.classList.add('gone'); finishEl.classList.remove('show');
+    audio.unlock(); // (a tap or a key press: the browser lets the sound start from here on)
+    if (!trackTried && tracks.includes('race')) { trackTried = true; audio.playTrack('race'); }
+    audio.click(); audio.music(false); audio.music(true);
+    game.mode = mode; game.result = null;
+    setPaused(false);
+    startEl.classList.add('gone'); hud.hideFinish();
     document.body.classList.add('playing');
     document.body.classList.toggle('free', mode === 'free');
     goFullscreen();
@@ -203,29 +236,58 @@ async function boot() {
   };
   const finish = () => {
     game.state = 'finished'; game.finishedAt = performance.now(); ctrl.active = false; // it brakes itself to a stop past the line
-    const record = game.best === null || game.time < game.best;
-    if (record) { game.best = game.time; try { localStorage.setItem('ut-best-yaowarat-v1', String(game.time)); } catch (e) { /* private mode */ } }
-    $('finTime').textContent = fmt(game.time);
-    $('finBest').textContent = record ? 'สถิติใหม่! · NEW BEST' : 'BEST ' + fmt(game.best);
-    finishEl.classList.add('show');
+    yaba.stop(ctrl); phys.vmax = phys.VMAX;
+    const r = score.finish(game.time);
+    const recTime = game.best === null || game.time < game.best, recScore = r.total > game.bestScore;
+    if (recTime) { game.best = game.time; store.set('ut-best-yaowarat-v1', game.time); }
+    if (recScore) { game.bestScore = r.total; store.set('ut-bestscore-yaowarat-v1', r.total); }
+    game.result = { time: game.time, ...r, best: game.best, bestScore: game.bestScore, recTime, recScore, counts: { ...score.counts }, crashes: score.crashes };
+    hud.finish(game.result); hud.records(game.best, game.bestScore, game.bestFree);
+    audio.music(false); audio.fanfare(); buzz([40, 60, 40, 60, 120]);
+  };
+  // ---- pause (the settings live on the pause sheet) ----
+  const setPaused = (on) => {
+    on = !!on && document.body.classList.contains('playing');
+    if (on === game.paused) return;
+    game.paused = on; hud.pause(on); input.releaseAll();
+    if (on) keepFree();
   };
   tapEl.textContent = 'เลือกโหมด · CHOOSE';
   startEl.classList.add('ready');
-  const press = (el, fn) => el.addEventListener('click', (e) => { e.stopPropagation(); fn(); });
+  // (blur: a button that keeps the focus would be "clicked" again by Enter / Space, which are START and DRIFT here)
+  const press = (el, fn) => el.addEventListener('click', (e) => { e.stopPropagation(); el.blur(); fn(); });
   press($('btnRace'), () => begin('race'));
   press($('btnFree'), () => begin('free'));
   press($('btnAgain'), () => begin('race'));
   press($('btnFinFree'), () => begin('free'));
-  press($('btnMenu'), () => { // back to the mode choice (the game idles behind it)
-    game.state = 'menu'; ctrl.active = false; started = false;
-    document.body.classList.remove('playing'); startEl.classList.remove('gone'); finishEl.classList.remove('show'); countEl.classList.remove('show');
-  });
+  const toMenu = () => { // back to the mode choice (the game idles behind it)
+    keepFree(); setPaused(false);
+    game.state = 'menu'; ctrl.active = false; started = false; audio.music(false);
+    document.body.classList.remove('playing'); startEl.classList.remove('gone'); hud.hideFinish(); countEl.classList.remove('show');
+  };
+  press($('btnMenu'), () => { audio.click(); toMenu(); });
+  press($('btnPause'), () => { audio.click(); setPaused(!game.paused); });
+  press($('btnResume'), () => { audio.click(); setPaused(false); });
+  press($('btnRestart'), () => begin(game.mode));
+  hud.onClick = () => audio.click();
+  document.addEventListener('visibilitychange', () => { if (document.hidden && (game.state === 'racing' || game.state === 'countdown' || game.state === 'free')) setPaused(true); });
+  window.addEventListener('pagehide', keepFree);
   window.addEventListener('keydown', (e) => {
     if (game.state === 'menu' && (e.code === 'Enter' || e.code === 'Space')) begin('race');
     else if (game.state === 'menu' && e.code === 'KeyF') begin('free');
     else if (game.state === 'finished' && e.code === 'Enter') begin('race');
-    else if (e.code === 'KeyR' && (game.state === 'racing' || game.state === 'free')) begin(game.mode);
+    else if (e.code === 'KeyR' && !game.paused && (game.state === 'racing' || game.state === 'free')) begin(game.mode);
   });
+  /** Swallow a pill (button, Shift / E, X / RB). */
+  const useYaba = () => {
+    if (game.paused || !ctrl.active || (game.state !== 'racing' && game.state !== 'free')) return false;
+    const was = yaba.state;
+    if (!yaba.use()) return false;
+    phys.vmax = YABA.vmax;
+    score.add('pill', RULES.pill, events, { cancel: was === 'down' });
+    audio.whoosh(); buzz([30, 30, 90]);
+    return true;
+  };
   /** Clock, checkpoints, finish. Called once per frame with that frame's dt. */
   const COUNT = ['3', '2', '1', 'ไป!'];
   let shownCount = '';
@@ -233,7 +295,7 @@ async function boot() {
     if (game.state === 'countdown') {
       game.count += dt;
       const i = Math.min(3, Math.floor(game.count / 0.8));
-      if (COUNT[i] !== shownCount) { shownCount = COUNT[i]; countEl.textContent = shownCount; countEl.classList.remove('show'); void countEl.offsetWidth; countEl.classList.add('show'); countEl.classList.toggle('go', i === 3); }
+      if (COUNT[i] !== shownCount) { audio.countBeep(i === 3); shownCount = COUNT[i]; countEl.textContent = shownCount; countEl.classList.remove('show'); void countEl.offsetWidth; countEl.classList.add('show'); countEl.classList.toggle('go', i === 3); }
       if (i === 3) { game.state = 'racing'; ctrl.active = true; game.count = 0; }
     } else if (shownCount) { game.count += dt; if (game.count > 0.9) { shownCount = ''; countEl.classList.remove('show'); } }
     const s = loc.inside ? track.mainS(loc) : null;
@@ -244,6 +306,7 @@ async function boot() {
         let cp = track.checkpoints[game.cp];
         while (cp && game.prevS < cp.s && s >= cp.s && s - game.prevS < 40) {
           game.cp++;
+          score.checkpoint(events, !!cp.finish);
           if (cp.finish) { finish(); break; }
           cp = track.checkpoints[game.cp];
         }
@@ -261,6 +324,8 @@ async function boot() {
     bootMs: { textures: Math.round(t1 - t0), city: Math.round(t2 - t1), rest: Math.round(performance.now() - t2) },
     // stage 1: physics, live tuning (__UT.TUNE.cogHeight = 0.9 ...), time on two wheels, cost per frame
     phys, TUNE, input, twoWheel: ctrl.twoWheel, get physMs() { return phys.ms; },
+    // stage 4: HUD, settings, the boost, the score (live tuning: __UT.YABA.boostTime = 5, __UT.RULES.near = 150 ...)
+    hud, settings, yaba, score, YABA, RULES, events, useYaba, setPaused, tracks, buzz,
   });
 
   // ---- chase camera -----------------------------------------------------------
@@ -269,6 +334,7 @@ async function boot() {
   // space: "down the street" is the direction of the road the tuk-tuk is on (loc.h), and its sideways position is its
   // offset from that road's centre line (loc.lat), so the same camera follows the curves, the roundabout and Soi Texas.
   const cam = { h: 0, rel: 0, relS: 0, latS: 0, lat0: 0, lag: 0, fov: 60, shake: 0, shakeT: 0, snap: true };
+  const fx = { impact: 0, crashes: 0, rolled: false, recovers: 0, mapN: 0 }; // this frame's hit (for the sound, the haptics and the score)
   const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
   const updateCamera = (dt) => {
     const px = ctrl.x, pz = ctrl.z, T = ctrl.T, lat = loc.lat;
@@ -296,7 +362,7 @@ async function boot() {
     const lim = loc.path.wall - 0.8, camLat = lat + e - sr * dist;
     e += clamp(camLat, -lim, lim) - camLat;
     // impacts: a short, smooth, low-frequency shake (no per-frame noise: that would flicker)
-    if (ctrl.impact > 0) { cam.shake = Math.max(cam.shake, clamp(ctrl.impact / 9, 0.12, 1)); ctrl.impact = 0; }
+    if (ctrl.impact > 0) { cam.shake = Math.max(cam.shake, clamp(ctrl.impact / 9, 0.12, 1)); fx.impact = Math.max(fx.impact, ctrl.impact); ctrl.impact = 0; }
     cam.shake *= Math.exp(-dt * 5.5); cam.shakeT += dt;
     const sh = cam.shake > 0.004 ? cam.shake : 0, st = cam.shakeT;
     const jx = Math.sin(st * 38) * 0.035 * sh;
@@ -306,8 +372,8 @@ async function boot() {
     camera.rotateZ(-ctrl.steer * 0.014 + Math.sin(st * 31) * 0.006 * sh); // a touch of roll into the turn
     // slightly wider lens at speed
     const f = clamp((Math.abs(ctrl.speed) - T.cruise * 0.9) / (T.topSpeed * 1.2 - T.cruise * 0.9), 0, 1);
-    const fovT = 60 + 7 * f * f * (3 - 2 * f);
-    cam.fov += (fovT - cam.fov) * (1 - Math.exp(-dt * 2.5));
+    const fovT = 60 + 7 * f * f * (3 - 2 * f) + YABA.fov * yaba.boost - 2.5 * yaba.down; // the boost stretches the street, the comedown closes in a little
+    cam.fov += (fovT - cam.fov) * (1 - Math.exp(-dt * (2.5 + 5 * yaba.boost)));
     if (Math.abs(camera.fov - cam.fov) > 0.02) { camera.fov = cam.fov; camera.updateProjectionMatrix(); }
     // debug: __UT.cam = { pos:[x,y,z], look:[x,y,z] } relative to the tuk-tuk, in road space (x = across, -z = along); world: true = world axes
     const o = debug.cam;
@@ -319,16 +385,35 @@ async function boot() {
   debug.camState = cam;
 
   // ---- loop -------------------------------------------------------------------
-  const fpsEl = $('fps'), speedEl = $('kmh'), hint = $('hint'), stunt = $('stunt');
-  let stuntText = '', stuntHold = 0;
+  const fpsEl = $('fps'), hint = $('hint');
   const portrait = window.matchMedia('(orientation: portrait) and (pointer: coarse)');
-  let last = performance.now(), frames = 0, acc = 0, shownKmh = -1, shownT = '', shownP = -1;
+  let last = performance.now(), frames = 0, acc = 0;
   const _pl = { x: 0, z: 0, vx: 0, vz: 0, heading: 0, path: null, s: 0, lat: 0, inside: false, ms: null, active: false };
+  const _in = { steer: 0, gas: 0, brake: 0, drift: false, auto: true };
+  const hudState = { kmh: 0, time: 0, progress: 0, cp: 0, mode: 'race', state: 'menu', oops: false, lowfx: false };
+  const audioState = { speed: 0, gas: 0, drift: 0, boost: 0, run: false };
 
-  /** One frame of game time: input -> physics -> where on the route -> race -> model, traffic, camera -> draw. */
+  /** This frame's events: popups, sound, haptics. (Events may add events: a pill picked up with a full pocket is a bonus.) */
+  const handle = () => {
+    for (let i = 0; i < events.length; i++) {
+      const e = events[i];
+      if (e.type === 'score') { hud.pop(e); audio.blip(e.mult); }
+      else if (e.type === 'pickup') { hud.pop(e); audio.pickup(); buzz(25); }
+      else if (e.type === 'full') { audio.pickup(); score.add('full', 100, events); }
+      else if (e.type === 'crash') { hud.pop(e); }
+      else if (e.type === 'boostEnd') { hud.pop(e); buzz(60); }
+      else if (e.type === 'downEnd') { phys.vmax = phys.VMAX; }
+      else if (e.type === 'beat') { audio.heartbeat(e.k); if (e.k < 1) buzz(18); }
+    }
+    events.length = 0;
+  };
+
+  /** One frame of game time: input -> physics -> where on the route -> race -> boost, score -> model, traffic, camera -> draw. */
   function advance(dt, inp, draw = true) {
-    // physics: fixed 60 Hz steps, then the poses are blended for this frame
-    phys.update(dt, inp);
+    // the comedown makes the steering sway and run a little late (yaba.js); everything else goes straight through
+    _in.steer = yaba.steer(inp.steer, dt); _in.gas = inp.gas; _in.brake = inp.brake; _in.drift = inp.drift; _in.auto = inp.auto;
+    // physics: fixed 60 Hz steps (the traffic drivers step with it), then the poses are blended for this frame
+    phys.update(dt, _in);
     ctrl.apply(player);
     track.locate(ctrl.x, ctrl.z, ctrl.heading, loc.path, loc);
     updateRace(dt);
@@ -337,7 +422,16 @@ async function boot() {
     _pl.x = ctrl.x; _pl.z = ctrl.z; _pl.vx = ctrl.vx; _pl.vz = ctrl.vz; _pl.heading = ctrl.heading;
     _pl.path = loc.path; _pl.s = loc.s; _pl.lat = loc.lat; _pl.inside = loc.inside; _pl.ms = track.mainS(loc); _pl.active = true; // (behind the menu too: the traffic goes round the waiting tuk-tuk)
     updateCamera(dt);
-    traffic.update(dt, _pl, camera);
+    traffic.update(dt, _pl, camera, undefined, phys.alpha);
+    // ---- stage 4: hits, the boost, the score ----
+    if (fx.impact > 0.9) { audio.thud(fx.impact); buzz(Math.round(clamp(fx.impact * 9, 15, 90))); }
+    const rolled = ctrl.rolled || !!ctrl.recovering;
+    if ((fx.impact > RULES.crashDv || traffic.stats.crashes !== fx.crashes || (rolled && !fx.rolled)) && (game.state === 'racing' || game.state === 'free')) score.crash(events);
+    fx.impact = 0; fx.crashes = traffic.stats.crashes; fx.rolled = rolled;
+    yaba.update(dt, ctrl, loc, camera, events);
+    score.update(dt, ctrl, loc, _pl.ms, game, events);
+    handle();
+    post.setFx(yaba.boost, yaba.down, yaba.pulse, M.uTime.value, clamp((Math.abs(ctrl.speed) - 8) / 22, 0, 1));
     M.uTime.value += dt;
     M.uPlayer.value.set(ctrl.x, ctrl.z, ctrl.vx, ctrl.vz);
     debug.chunksDrawn = city.update(camera);
@@ -348,6 +442,14 @@ async function boot() {
   }
   // debug / test rig: __UT.manual = true stops the loop driving the game; __UT.advance(dt, input, draw) steps it by hand
   debug.manual = false; debug.advance = advance;
+  /** The HUD for this frame (also called by the test rig after stepping by hand). */
+  const drawHud = (dt) => {
+    hudState.kmh = Math.abs(ctrl.speed) * 3.6; hudState.time = game.time; hudState.progress = game.progress; hudState.cp = game.cp;
+    hudState.mode = game.mode; hudState.state = game.state; hudState.oops = !!(ctrl.recovering || ctrl.rolled); hudState.lowfx = !post.settings.post;
+    hud.frame(dt, hudState);
+    if (fx.mapN++ % 3 === 0) hud.map(ctrl, loc);
+  };
+  debug.drawHud = (dt = 1 / 60) => { fx.mapN = 0; drawHud(dt); };
 
   function frame(now) {
     requestAnimationFrame(frame);
@@ -358,24 +460,21 @@ async function boot() {
     if (dead || debug.manual || document.hidden || portrait.matches) return; // paused behind the rotate overlay
 
     const inp = input.poll();
-    if (started && inp.steer !== 0 && !hint.classList.contains('gone')) hint.classList.add('gone');
-    advance(dt, inp);
-
-    const kmh = Math.round(Math.abs(ctrl.speed) * 3.6);
-    if (kmh !== shownKmh) { shownKmh = kmh; speedEl.textContent = kmh; }
-    // temporary race read-out: clock + how far along the route (stage 4 builds the real HUD)
-    if (game.mode === 'race' && game.state !== 'menu') {
-      const t = fmt(game.time).slice(0, -1); // tenths are enough while driving
-      if (t !== shownT) { shownT = t; timerEl.textContent = t; }
-      const pr = Math.round(game.progress * 200);
-      if (pr !== shownP) { shownP = pr; progEl.style.width = pr / 2 + '%'; }
+    if (input.take('pause') && document.body.classList.contains('playing')) setPaused(!game.paused);
+    const pill = input.take('yaba');
+    if (game.paused) { // the world stands still behind the pause sheet; the sound holds its breath
+      audioState.run = false; audio.frame(dt, audioState);
+      if (redraw) { redraw = false; renderer.info.reset(); post.render(0); }
+      return;
     }
-
-    // temporary stunt read-out (stage 4 turns these into bonuses)
-    const tw = ctrl.twoWheel;
-    const text = ctrl.recovering || ctrl.rolled ? 'โอ๊ย! · OOPS' : tw.active && tw.time > 0.35 ? 'TWO WHEELS ' + tw.time.toFixed(1) + 's' : ctrl.drifting && ctrl.driftTime > 0.25 ? 'DRIFT' : '';
-    if (text) { stuntHold = 0.6; if (text !== stuntText) { stuntText = text; stunt.textContent = text; stunt.classList.add('show'); } }
-    else if (stuntText && (stuntHold -= dt) <= 0) { stuntText = ''; stunt.classList.remove('show'); }
+    if (pill) useYaba();
+    if (started && (inp.steer !== 0 || inp.gas > 0) && !hint.classList.contains('gone')) hint.classList.add('gone');
+    advance(dt, inp);
+    drawHud(dt);
+    audioState.speed = ctrl.speed; audioState.gas = ctrl.active ? Math.max(inp.gas, inp.auto ? 0.35 : 0) : 0; audioState.boost = yaba.boost;
+    audioState.drift = ctrl.drifting && Math.abs(ctrl.speed) > 4 ? clamp(Math.abs(ctrl.slip) * 2.2, 0.25, 1) : 0;
+    audioState.run = started && game.state !== 'menu';
+    audio.frame(dt, audioState);
 
     frames++; acc += dt;
     if (acc >= 0.5) {

@@ -124,6 +124,11 @@ export class TukTukController {
     this.spin = [0, 0, 0]; // wheel rotation (rad)
     this.twoWheel = { active: false, time: 0, best: 0, total: 0, count: 0 };
     this.rolled = false; this.rolledTime = 0; this.stuckTime = 0; this.recovering = 0; this.rollovers = 0;
+    // stage 4, the Yaba boost (yaba.js drives these; TUNE is untouched):
+    this.boost = 0;        // 0..1: nitrous. The target speed rises to boostSpeed and a strong push is added along the nose
+    this.boostSpeed = 45;  // m/s
+    this.boostAccel = 16;  // m/s² of extra push at boost = 1
+    this.shed = 0;         // m/s² of extra drag while still above topSpeed after a boost (so it comes back down in a few seconds)
     this.impact = 0;       // strength of the newest hit (m/s of velocity change); main.js reads and clears it
     this.impacts = 0;
     this._lv = [0, 0, 0];
@@ -256,6 +261,19 @@ export class TukTukController {
       const target = inp.auto ? T.cruise + (T.topSpeed - T.cruise) * gas : T.topSpeed * gas;
       if (!inp.auto && gas < 0.02) aCmd = vF > 0.3 ? -T.engineBrake * 0.6 : vF < -0.3 ? T.engineBrake : -vF * 3; // coast
       else aCmd = clamp((target - vF) * T.accelGain, -T.engineBrake, T.accelMax * (inp.auto && gas < 0.02 ? 0.85 : 1));
+    }
+    // ---- stage 4: Yaba boost. The engine chases boostSpeed, and a push straight through the centre of mass does the rest
+    // (through the tyres it would only spin them); afterwards the extra speed is shed quickly.
+    if (this.active && !down && brake <= 0.02) {
+      const top = inp.auto || gas > 0.02 ? T.topSpeed : 0;
+      if (this.boost > 0.01) {
+        aCmd = Math.max(aCmd, clamp((this.boostSpeed - vF) * T.accelGain, 0, T.accelMax));
+        const a = this.boostAccel * this.boost * clamp((this.boostSpeed - vF) / 6, 0, 1) * clamp(this.upY, 0, 1);
+        if (a > 0) b.applyImpulse({ x: f[0] * a * T.mass * h, y: 0, z: f[2] * a * T.mass * h }, true);
+      } else if (this.shed > 0 && vF > top * 1.04) {
+        const a = Math.min(this.shed, (vF - top) / h);
+        b.applyImpulse({ x: -f[0] * a * T.mass * h, y: 0, z: -f[2] * a * T.mass * h }, true);
+      }
     }
     // ---- handbrake drift: the rear tyres let go, the light tail swings, grip eases back in afterwards ----
     const drift = inp.drift && this.active && !down;

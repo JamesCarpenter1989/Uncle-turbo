@@ -1,0 +1,199 @@
+// hud.js — STAGE 4: the HUD. All DOM (index.html has the elements and the look); no game rules in here.
+//   top left    POS (stage 5) · TIME · BEST            top centre   track name, progress bar with the checkpoints, score + combo
+//   top right   PAUSE, minimap                         bottom       speed, the YABA meter and the pills in the pocket
+//   popups      bonuses, pickups, crashes (pop())      sheets       finish, pause + settings
+//
+//   const hud = createHud({ track, traffic, settings, yaba, score });
+//   hud.frame(dt, s)            s = { kmh, time, progress, cp, mode, state }   (text only changes when the value does)
+//   hud.pop(event)              a score / pickup / crash event from score.js / yaba.js
+//   hud.map(ctrl, loc)          redraw the minimap (main.js calls it every 3rd frame)
+//   hud.finish(data) / hud.pause(on) / hud.reset(mode) / hud.records(best, bestScore)
+const $ = (id) => document.getElementById(id);
+export const fmtTime = (t, dp = 2) => { const m = Math.floor(t / 60), sec = t - m * 60; return m + ':' + (sec < 10 ? '0' : '') + sec.toFixed(dp); };
+const num = (n) => Math.round(n).toLocaleString('en-US');
+
+// what each bonus is called: [Thai, English, css class]
+const NAMES = {
+  near: ['เฉียดฉิว!', 'NEAR MISS', 'near'], twoWheel: ['สองล้อ!', 'TWO WHEELS', ''], drift: ['ดริฟท์!', 'DRIFT', ''],
+  red: ['ฝ่าไฟแดง', 'RAN A RED!', 'red'], pill: ['ยาบ้า!', 'YABA RUSH', 'pill'], clean: ['ขับเนียน', 'CLEAN SECTION', 'clean'],
+  full: ['กระเป๋าเต็ม', 'POCKET FULL', 'pickup'],
+};
+
+export function createHud({ track, traffic, settings, yaba, score }) {
+  const el = {};
+  for (const id of ['timer', 'best', 'bestFree', 'pos', 'progFill', 'progDot', 'prog', 'score', 'combo', 'comboBar', 'comboFill', 'pops', 'stunt', 'kmh', 'speedFill', 'yabaFill', 'yabaLbl', 'pips', 'btnYaba', 'yabaN',
+    'fxBoost', 'fxDown', 'finish', 'finTime', 'finScore', 'finBest', 'finBestScore', 'finBreak', 'pause', 'map', 'hint', 'records', 'trackName']) el[id] = $(id);
+  const body = document.body;
+  // ---- progress bar: a tick per checkpoint, the Soi Texas stretch marked underneath, a chequered end ----
+  const cps = track.checkpoints.map((c) => {
+    const i = document.createElement('i'); i.style.left = ((c.s - track.sStart) / track.raceLen * 100).toFixed(2) + '%';
+    if (c.finish) i.className = 'fin';
+    el.prog.insertBefore(i, el.progDot); return i;
+  });
+  { const i = document.createElement('i'); i.className = 'soi'; i.title = 'Soi Texas';
+    i.style.left = ((track.sJ1 - track.sStart) / track.raceLen * 100).toFixed(2) + '%'; i.style.width = ((track.sJ2 - track.sJ1) / track.raceLen * 100).toFixed(2) + '%';
+    el.prog.insertBefore(i, el.progDot); }
+  const pips = [...el.pips.children];
+
+  // ---- minimap: heading-up, the route within ~150 m, Soi Texas in green, pills pink, traffic as small dots ----
+  const mc = el.map.getContext('2d'), MS = el.map.width, MR = 150, MK = MS / 2 / MR;
+  const lines = track.paths.map((p) => {
+    const step = p.kind === 'ring' ? 2 : 6, pts = [];
+    for (let i = 0; i <= p.n; i += step) pts.push(p.px[i], p.pz[i]);
+    if ((p.n % step) !== 0) pts.push(p.px[p.n], p.pz[p.n]);
+    return { pts, kind: p.kind, w: p.kind === 'main' ? 7 : p.kind === 'soi' ? 4 : p.kind === 'ring' ? 5 : 3.5 };
+  });
+  const fin = track.main.at(track.sFinish, {});
+  const drawMap = (ctrl) => {
+    const px = ctrl.x, pz = ctrl.z, h = ctrl.heading, c = Math.cos(h), s = Math.sin(h), R2 = (MR + 30) * (MR + 30);
+    mc.setTransform(1, 0, 0, 1, 0, 0); mc.clearRect(0, 0, MS, MS);
+    // world -> map: the tuk-tuk a little below the centre, its nose up
+    mc.setTransform(MK * c, -MK * s, MK * s, MK * c, MS / 2 - MK * (px * c + pz * s), MS * 0.62 - MK * (-px * s + pz * c));
+    mc.lineCap = mc.lineJoin = 'round';
+    for (const pass of [0, 1]) for (const L of lines) {
+      const a = L.pts; let open = false;
+      mc.beginPath();
+      for (let i = 0; i < a.length; i += 2) {
+        const dx = a[i] - px, dz = a[i + 1] - pz;
+        if (dx * dx + dz * dz > R2) { open = false; continue; }
+        if (open) mc.lineTo(a[i], a[i + 1]); else { mc.moveTo(a[i], a[i + 1]); open = true; }
+      }
+      if (pass === 0) { mc.strokeStyle = 'rgba(8,4,24,.9)'; mc.lineWidth = L.w * 2.6; }
+      else { mc.strokeStyle = L.kind === 'main' ? '#ffcf3a' : L.kind === 'soi' ? '#3dff8a' : L.kind === 'ring' ? '#ffb3d6' : '#8a7ab8'; mc.lineWidth = L.w; }
+      mc.stroke();
+    }
+    const dot = (x, z, r, col) => { const dx = x - px, dz = z - pz; if (dx * dx + dz * dz > R2) return; mc.fillStyle = col; mc.beginPath(); mc.arc(x, z, r, 0, 6.283); mc.fill(); };
+    dot(fin.x, fin.z, 8, '#ffffff');
+    for (const X of traffic.crossings) if (X.red) { const o = track.main.at(X.zs, _o); dot(o.x, o.z, 6.5, '#ff2e50'); }
+    const pool = traffic.pool;
+    for (let i = 0; i < pool.length; i++) { const v = pool[i]; if (v.active) dot(v.x, v.z, v.kind === 'bike' ? 3 : v.kind === 'bus' ? 5.5 : 4.2, v.crashT > 0 ? '#ff8a00' : '#d9fbff'); }
+    for (const p of yaba.pills) if (p.on) dot(p.x, p.z, 5.5, '#ff2e88');
+    // the tuk-tuk: an arrow, always pointing up
+    mc.setTransform(1, 0, 0, 1, MS / 2, MS * 0.62);
+    mc.fillStyle = '#19e3ff'; mc.strokeStyle = '#07051a'; mc.lineWidth = 2.5;
+    mc.beginPath(); mc.moveTo(0, -15); mc.lineTo(10, 11); mc.lineTo(0, 5); mc.lineTo(-10, 11); mc.closePath(); mc.stroke(); mc.fill();
+  };
+  const _o = {};
+
+  // ---- popups ----
+  const live = [];
+  const push = (cls, th, en, pts, mult) => {
+    while (live.length >= 3) { const o = live.shift(); o.remove(); }
+    const d = document.createElement('div');
+    d.className = 'pop ' + cls;
+    const sp = document.createElement('span'); sp.textContent = th; d.appendChild(sp);
+    d.appendChild(document.createTextNode(en));
+    if (pts) { const b = document.createElement('b'); b.textContent = '+' + num(pts) + (mult > 1 ? ' x' + mult : ''); d.appendChild(b); }
+    d.addEventListener('animationend', () => { d.remove(); const i = live.indexOf(d); if (i >= 0) live.splice(i, 1); });
+    el.pops.appendChild(d); live.push(d);
+    return d;
+  };
+
+  const shown = { kmh: -1, t: '', p: -1, score: -1, mult: 0, count: -1, cp: -1, lbl: '', stunt: '', cls: '', ready: null, sp: -1, yb: -1, cb: -1 };
+  let scoreShown = 0, stuntHold = 0;
+  const api = {
+    el, cps,
+    reset(mode) {
+      for (const d of live) d.remove(); live.length = 0;
+      scoreShown = 0; shown.score = -1; shown.cp = -1; shown.t = ''; shown.p = -1;
+      for (const c of cps) c.classList.remove('done');
+      el.stunt.classList.remove('show'); shown.stunt = '';
+      el.hint.textContent = settings.steer === 'halves' ? '◀ HOLD LEFT  ·  HOLD RIGHT ▶' : '◀ ▶ STEER · slide up to DRIFT · tap YABA to boost';
+      el.hint.classList.remove('gone');
+      el.trackName.textContent = mode === 'free' ? 'FREE DRIVE · YAOWARAT · เยาวราช' : 'DRAGON GOLD RUN · YAOWARAT';
+    },
+    records(best, bestScore, bestFree) {
+      el.best.textContent = best ? fmtTime(best) : '—';
+      el.bestFree.textContent = bestFree ? num(bestFree) : '—';
+      el.records.textContent = best ? 'BEST ' + fmtTime(best) + (bestScore ? '  ·  ' + num(bestScore) + ' PTS' : '') : '';
+    },
+    /** One event from score.js / yaba.js / main.js. */
+    pop(e) {
+      if (e.type === 'score') {
+        const n = NAMES[e.kind] || ['', e.kind.toUpperCase(), ''];
+        let en = n[1];
+        if (e.kind === 'near') en = (e.close ? 'SUPER CLOSE!' : n[1]) + (e.cut ? ' + CUT UP' : '');
+        if (e.secs) en += ' ' + e.secs.toFixed(1) + 's';
+        push(n[2], n[0], en, e.pts, e.mult);
+      } else if (e.type === 'pickup') push('pickup', 'เก็บยา!', 'YABA +1', 0, 1);
+      else if (e.type === 'full') push('pickup', NAMES.full[0], NAMES.full[1], e.pts, e.mult);
+      else if (e.type === 'crash') push('crash', 'โอ๊ย!', e.lost ? 'CRASH · COMBO LOST' : 'CRASH', 0, 1);
+      else if (e.type === 'boostEnd') push('down', 'ยาหมด…', e.len > 3.2 ? 'BIG COMEDOWN' : 'COMEDOWN', 0, 1);
+      else if (e.type === 'text') push(e.cls || '', e.th || '', e.en || '', e.pts || 0, e.mult || 1);
+    },
+    frame(dt, s) {
+      const kmh = Math.round(s.kmh);
+      if (kmh !== shown.kmh) { shown.kmh = kmh; el.kmh.textContent = kmh; }
+      const sp = Math.round(Math.min(1, s.kmh / 165) * 100);
+      if (sp !== shown.sp) { shown.sp = sp; el.speedFill.style.transform = 'scaleX(' + sp / 100 + ')'; }
+      if (s.mode === 'race') {
+        const t = fmtTime(s.time, 1); // tenths are enough while driving
+        if (t !== shown.t) { shown.t = t; el.timer.textContent = t; }
+        const pr = Math.round(s.progress * 400);
+        if (pr !== shown.p) { shown.p = pr; el.progFill.style.width = pr / 4 + '%'; el.progDot.style.left = pr / 4 + '%'; }
+        if (s.cp !== shown.cp) { shown.cp = s.cp; cps.forEach((c, i) => c.classList.toggle('done', i < s.cp)); }
+      }
+      // score counts up to its value
+      if (scoreShown !== score.points) { const d = score.points - scoreShown; scoreShown = Math.abs(d) < 10 ? score.points : scoreShown + d * Math.min(1, dt * 9); }
+      const sc = Math.round(scoreShown / 10) * 10;
+      if (sc !== shown.score) { shown.score = sc; el.score.textContent = num(sc); }
+      if (score.mult !== shown.mult) {
+        const up = score.mult > shown.mult; shown.mult = score.mult;
+        el.combo.textContent = 'x' + score.mult; el.combo.classList.toggle('on', score.mult > 1); el.comboBar.classList.toggle('on', score.mult > 1);
+        if (up && score.mult > 1) { el.combo.classList.remove('bump'); void el.combo.offsetWidth; el.combo.classList.add('bump'); }
+      }
+      if (score.mult > 1) { const cb = Math.round(score.comboLeft / score.RULES.comboTime * 50); if (cb !== shown.cb) { shown.cb = cb; el.comboFill.style.transform = 'scaleX(' + cb / 50 + ')'; } }
+      // the bonus being built (two wheels / drift), or OOPS
+      const b = score.building, text = s.oops ? 'โอ๊ย! · OOPS' : b ? (b.kind === 'twoWheel' ? 'สองล้อ · TWO WHEELS ' : 'ดริฟท์ · DRIFT ') + b.secs.toFixed(1) + 's' : '';
+      if (text) { stuntHold = 0.4; if (text !== shown.stunt) { shown.stunt = text; el.stunt.textContent = text; el.stunt.classList.add('show'); } }
+      else if (shown.stunt && (stuntHold -= dt) <= 0) { shown.stunt = ''; el.stunt.classList.remove('show'); }
+      // yaba: pills, meter, state
+      if (yaba.count !== shown.count) {
+        shown.count = yaba.count; el.yabaN.textContent = '×' + yaba.count;
+        pips.forEach((p, i) => p.classList.toggle('on', i < yaba.count)); el.btnYaba.classList.toggle('empty', yaba.count === 0);
+      }
+      const ready = yaba.count > 0 && yaba.state !== 'boost';
+      if (ready !== shown.ready) { shown.ready = ready; el.btnYaba.classList.toggle('ready', ready); }
+      const cls = yaba.state === 'boost' ? 'boost' : yaba.state === 'down' ? 'down' : '';
+      if (cls !== shown.cls) {
+        body.classList.remove('boost', 'down'); if (cls) body.classList.add(cls); shown.cls = cls;
+        const lbl = cls === 'boost' ? 'BOOST! · พุ่ง!' : cls === 'down' ? 'COMEDOWN · ยาหมด' : 'YABA · ยาบ้า';
+        el.yabaLbl.textContent = lbl;
+      }
+      const yb = yaba.state === 'off' ? 0 : Math.round(Math.max(0, yaba.left / yaba.total) * 100);
+      if (yb !== shown.yb) { shown.yb = yb; el.yabaFill.style.transform = 'scaleX(' + yb / 100 + ')'; }
+      if (s.lowfx) { const fb = Math.round(yaba.boost * 20), fd = Math.round(yaba.down * 20); if (fb !== shown.fb) { shown.fb = fb; el.fxBoost.style.opacity = fb / 20; } if (fd !== shown.fd) { shown.fd = fd; el.fxDown.style.opacity = fd / 20; } }
+    },
+    map: drawMap,
+    finish(d) {
+      el.finTime.textContent = fmtTime(d.time);
+      el.finScore.textContent = num(d.total);
+      el.finBest.textContent = d.recTime ? 'สถิติใหม่! · NEW BEST' : 'BEST ' + fmtTime(d.best);
+      el.finBest.classList.toggle('rec', d.recTime);
+      el.finBestScore.textContent = d.recScore ? 'สถิติใหม่! · NEW BEST' : 'BEST ' + num(d.bestScore);
+      el.finBestScore.classList.toggle('rec', d.recScore);
+      const c = d.counts, parts = ['STYLE ' + num(d.points), 'TIME BONUS ' + num(d.timeBonus)];
+      const tally = [['near', 'NEAR MISS'], ['red', 'REDS RUN'], ['clean', 'CLEAN'], ['drift', 'DRIFTS'], ['twoWheel', 'TWO WHEELS'], ['pill', 'PILLS']].filter(([k]) => c[k]).map(([k, n]) => n + ' ×' + c[k]);
+      el.finBreak.textContent = parts.join('  +  ') + (tally.length ? '   ·   ' + tally.join(' · ') : '') + (d.crashes ? '   ·   CRASHES ×' + d.crashes : '');
+      el.finish.classList.add('show'); body.classList.add('over');
+    },
+    hideFinish() { el.finish.classList.remove('show'); body.classList.remove('over'); },
+    pause(on) { el.pause.classList.toggle('show', on); body.classList.toggle('paused', on); },
+  };
+
+  // ---- settings panel: every control carries data-set = the setting's name ----
+  const reflect = () => {
+    for (const seg of document.querySelectorAll('.seg[data-set]')) for (const b of seg.children) b.classList.toggle('on', String(seg.dataset.set === 'quality' ? settings.tier : settings[seg.dataset.set]) === b.dataset.v);
+    for (const r of document.querySelectorAll('input[data-set]')) r.value = settings[r.dataset.set];
+    body.classList.toggle('halves', settings.steer === 'halves');
+    document.documentElement.style.setProperty('--bs', settings.size);
+    document.documentElement.style.setProperty('--bo', settings.opacity);
+  };
+  for (const seg of document.querySelectorAll('.seg[data-set]')) for (const b of seg.children) {
+    b.addEventListener('click', (e) => { e.stopPropagation(); b.blur(); const v = b.dataset.v; settings.set(seg.dataset.set, v === 'true' ? true : v === 'false' ? false : v); if (api.onClick) api.onClick(); });
+  }
+  for (const r of document.querySelectorAll('input[data-set]')) { r.addEventListener('input', () => settings.set(r.dataset.set, parseFloat(r.value))); r.addEventListener('change', () => r.blur()); }
+  settings.on(reflect);
+  reflect();
+  return api;
+}

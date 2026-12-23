@@ -26,7 +26,7 @@ export const PROP_TYPES = {
  * and removed again beyond FAR.
  */
 const NEAR = 110, FAR = 180;
-const VMAX = 30; // m/s: the fastest anything may throw the tuk-tuk (see step())
+const VMAX = 30; // m/s: the fastest anything may throw the tuk-tuk (see step()); stage 4: api.vmax, raised while the Yaba boost is on
 export function createPhysics(RAPIER, o) {
   const world = new RAPIER.World({ x: 0, y: -9.81, z: 0 });
   world.timestep = STEP;
@@ -169,19 +169,22 @@ export function createPhysics(RAPIER, o) {
   const now = typeof performance !== 'undefined' ? () => performance.now() : () => 0;
   const api = {
     RAPIER, world, ctrl, props, traffic, TUNE, STEP,
-    ms: 0, msMax: 0, stepsPerFrame: 0, alpha: 0, clamped: 0,
+    ms: 0, msMax: 0, stepsPerFrame: 0, alpha: 0, clamped: 0, vmax: VMAX, VMAX,
+    onStep: o.onStep || null, // stage 4: called before every fixed step (the traffic drivers move in the same steps)
     get scattered() { return scattered; },
     step(input) {
       if (input) ctrl.setInput(input);
       ensure(ctrl.cur.x, ctrl.cur.z);
+      if (api.onStep) api.onStep(STEP);
       syncTraffic();
       ctrl.preStep(STEP);
       world.step();
       { // stage 3 safety net: a kinematic vehicle that ends up inside the tuk-tuk can fire it off like a cannon.
         // Nothing in this game does 110 km/h, so anything beyond that is the solver, not driving. (Stage 4: raise VMAX if the boost needs it.)
         const b = ctrl.body, lv = b.linvel(), h2 = lv.x * lv.x + lv.z * lv.z;
-        if (h2 > VMAX * VMAX || lv.y > 9) {
-          const k = h2 > VMAX * VMAX ? VMAX / Math.sqrt(h2) : 1, av = b.angvel(), a2 = av.x * av.x + av.y * av.y + av.z * av.z;
+        const VM = api.vmax;
+        if (h2 > VM * VM || lv.y > 9) {
+          const k = h2 > VM * VM ? VM / Math.sqrt(h2) : 1, av = b.angvel(), a2 = av.x * av.x + av.y * av.y + av.z * av.z;
           b.setLinvel({ x: lv.x * k, y: Math.min(lv.y, 9), z: lv.z * k }, true);
           if (a2 > 64) { const q = 8 / Math.sqrt(a2); b.setAngvel({ x: av.x * q, y: av.y * q, z: av.z * q }, true); }
           api.clamped++;

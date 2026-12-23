@@ -13,72 +13,173 @@
 <style>
 html,body{margin:0;height:100%;overflow:hidden;background:#07051a;color:#fff;font-family:Kanit,system-ui,sans-serif;
   touch-action:none;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none;-webkit-tap-highlight-color:transparent;overscroll-behavior:none}
+:root{--bs:1;--bo:.85;--sl:env(safe-area-inset-left,0px);--sr:env(safe-area-inset-right,0px);--st:env(safe-area-inset-top,0px);--sb:env(safe-area-inset-bottom,0px);
+  --pink:#ff2e88;--cyan:#19e3ff;--gold:#ffcf3a;--panel:rgba(10,6,30,.58)}
 #game{position:fixed;inset:0;width:100%;height:100%;display:block}
 .hud{position:fixed;z-index:5;pointer-events:none;font-family:Bungee,system-ui,sans-serif;text-shadow:0 0 8px #000,0 1px 2px #000}
-#fps{top:calc(8px + env(safe-area-inset-top));left:calc(12px + env(safe-area-inset-left));font-size:12px;color:#9ff;opacity:.85}
-#build{top:calc(24px + env(safe-area-inset-top));left:calc(12px + env(safe-area-inset-left));font-size:10px;color:#c9b8e6;opacity:.7;letter-spacing:.06em}
-#speed{top:calc(8px + env(safe-area-inset-top));left:50%;transform:translateX(-50%);text-align:center;color:#d9fbff;text-shadow:0 0 10px #19e3ff,0 0 2px #000}
-#kmh{font-size:clamp(24px,6vh,40px);line-height:1}
-#speed small{display:block;font-size:11px;letter-spacing:.2em;color:#ffb3d6;text-shadow:0 0 8px #ff2e88}
-#hint{bottom:calc(18px + env(safe-area-inset-bottom));left:50%;transform:translateX(-50%);font-size:12px;letter-spacing:.12em;color:#ffd9ec;white-space:nowrap;transition:opacity .8s}
-#hint.gone{opacity:0}
-#quality{position:fixed;z-index:6;top:calc(8px + env(safe-area-inset-top));right:calc(12px + env(safe-area-inset-right));
-  font:12px Bungee,system-ui,sans-serif;letter-spacing:.06em;color:#d9fbff;background:rgba(10,6,30,.55);border:1px solid #19e3ff;border-radius:8px;
-  padding:8px 12px;min-height:36px;box-shadow:0 0 10px rgba(25,227,255,.45);touch-action:manipulation}
-/* stage 1 temporary driving buttons (stage 4 replaces them with the real HUD) */
-.pedal{position:fixed;z-index:6;bottom:calc(14px + env(safe-area-inset-bottom));width:clamp(72px,19vh,104px);height:clamp(72px,19vh,104px);border-radius:50%;
-  font:clamp(12px,3.6vh,17px) Bungee,system-ui,sans-serif;letter-spacing:.04em;line-height:1.05;color:#fff;background:rgba(10,6,30,.42);border:2px solid currentColor;
-  padding:0;margin:0;touch-action:none;-webkit-user-select:none;user-select:none;outline:none;opacity:.86;transition:transform .06s,background .06s}
-.pedal small{display:block;font:700 9px Kanit,system-ui,sans-serif;letter-spacing:.08em;opacity:.8;margin-top:2px}
-.pedal.on{transform:scale(.93);opacity:1}
-#btnGas{right:calc(16px + env(safe-area-inset-right));color:#7dffb0;box-shadow:0 0 14px rgba(61,255,138,.5),inset 0 0 12px rgba(61,255,138,.25)}
-#btnGas.on{background:rgba(61,255,138,.4)}
-#btnBrake{right:calc(26px + clamp(72px,19vh,104px) + env(safe-area-inset-right));color:#ff8a9a;box-shadow:0 0 14px rgba(255,46,80,.5),inset 0 0 12px rgba(255,46,80,.25)}
-#btnBrake.on{background:rgba(255,46,80,.42)}
-#btnDrift{left:calc(16px + env(safe-area-inset-left));color:#ffe14a;box-shadow:0 0 14px rgba(255,176,32,.5),inset 0 0 12px rgba(255,176,32,.25)}
-#btnDrift.on{background:rgba(255,176,32,.42)}
-#btnAuto{position:fixed;z-index:6;top:calc(52px + env(safe-area-inset-top));right:calc(12px + env(safe-area-inset-right));
-  font:11px Bungee,system-ui,sans-serif;letter-spacing:.06em;color:#c9b8e6;background:rgba(10,6,30,.55);border:1px solid #8a7ab8;border-radius:8px;
-  padding:8px 12px;min-height:36px;touch-action:manipulation}
-#btnAuto.on{color:#7dffb0;border-color:#3dff8a;box-shadow:0 0 10px rgba(61,255,138,.4)}
-#stunt{top:calc(12px + clamp(24px,6vh,40px) + 22px + env(safe-area-inset-top));left:50%;transform:translateX(-50%);font-size:clamp(12px,3.6vh,18px);letter-spacing:.1em;color:#ffe14a;
-  text-shadow:0 0 10px #ffb020,0 0 2px #000;white-space:nowrap;opacity:0;transition:opacity .35s}
+button{font-family:Bungee,system-ui,sans-serif;-webkit-user-select:none;user-select:none;outline:none}
+/* ---- STAGE 4: the HUD. Neon on dark translucent panels, Bungee for numbers, Kanit for Thai. ---- */
+.panel{background:var(--panel);border:1px solid rgba(255,46,136,.7);border-radius:12px;box-shadow:0 0 12px rgba(255,46,136,.35),inset 0 0 14px rgba(25,227,255,.12)}
+body:not(.playing) .game-ui{display:none!important}
+body.over .ctl,body.over #hint,body.over #pops,body.over #stunt,body.paused .ctl,body.paused #hint,body.paused #pops{visibility:hidden}
+#hudTL{top:calc(8px + var(--st));left:calc(10px + var(--sl));display:flex;gap:clamp(8px,1.6vw,16px);padding:5px clamp(8px,1.4vw,14px) 6px}
+#hudTL .cell{display:flex;flex-direction:column;line-height:1.05}
+#hudTL small,.lbl{font:700 clamp(8px,2.1vh,11px) Kanit,system-ui,sans-serif;letter-spacing:.1em;color:#ffb3d6;white-space:nowrap}
+#hudTL b{font-weight:400;font-size:clamp(14px,4.6vh,24px);font-variant-numeric:tabular-nums;color:#fff3c4;text-shadow:0 0 10px #ffb020,0 0 2px #000}
+#pos{color:#d9fbff!important;text-shadow:0 0 10px var(--cyan),0 0 2px #000!important}
+#best{font-size:clamp(11px,3.4vh,17px)!important;color:#d9fbff!important;text-shadow:0 0 8px var(--cyan)!important;margin-top:.5vh}
+body.free #hudTL .race-only{display:none}
+body:not(.free) #hudTL .free-only{display:none}
+#fps{top:calc(clamp(52px,14.5vh,74px) + var(--st));left:calc(14px + var(--sl));font-size:10px;color:#9ff;opacity:.7}
+#hudTC{top:calc(7px + var(--st));left:50%;transform:translateX(-50%);width:clamp(210px,34vw,400px);text-align:center}
+#trackName{font-size:clamp(8px,2.5vh,12px);letter-spacing:.14em;color:#ffe07a;text-shadow:0 0 8px #ffb020,0 0 2px #000;white-space:nowrap}
+#prog{position:relative;height:7px;margin:4px 0 3px;border-radius:5px;background:rgba(10,6,30,.7);border:1px solid rgba(255,179,214,.55)}
+#progFill{position:absolute;left:0;top:0;bottom:0;width:0;border-radius:4px;background:linear-gradient(90deg,var(--pink),var(--gold));box-shadow:0 0 8px var(--pink)}
+#prog i{position:absolute;top:-2px;bottom:-2px;width:2px;margin-left:-1px;background:rgba(255,255,255,.5);border-radius:1px}
+#prog i.done{background:var(--cyan);box-shadow:0 0 5px var(--cyan)}
+#prog i.soi{top:auto;bottom:-6px;height:3px;width:auto;margin:0;background:#3dff8a;box-shadow:0 0 5px #3dff8a;opacity:.85}
+#prog i.fin{width:4px;background:repeating-linear-gradient(#fff 0 2px,#111 2px 4px);top:-3px;bottom:-3px}
+#progDot{position:absolute;top:50%;width:11px;height:11px;margin:-6.5px 0 0 -6.5px;border-radius:50%;background:#fff;border:1px solid var(--cyan);box-shadow:0 0 8px var(--cyan),0 0 2px #fff}
+body.free #prog,body.free #trackSub{display:none}
+#scoreRow{display:flex;align-items:baseline;justify-content:center;gap:10px;margin-top:5px;white-space:nowrap}
+#score{font-size:clamp(15px,4.6vh,24px);color:#d9fbff;text-shadow:0 0 10px var(--cyan),0 0 2px #000;font-variant-numeric:tabular-nums}
+#combo{font-size:clamp(13px,4vh,22px);color:#ffe14a;text-shadow:0 0 10px #ffb020,0 0 2px #000;opacity:0;transition:opacity .25s;transform-origin:left center}
+#combo.on{opacity:1}
+#combo.bump{animation:bump .3s ease-out}
+@keyframes bump{0%{transform:scale(1.7)}100%{transform:scale(1)}}
+#comboBar{height:3px;width:60%;margin:2px auto 0;border-radius:2px;background:rgba(255,255,255,.12);overflow:hidden;opacity:0;transition:opacity .25s}
+#comboBar.on{opacity:1}
+#comboFill{height:100%;width:100%;background:#ffe14a;box-shadow:0 0 6px #ffb020;transform-origin:left center}
+#hudTR{top:calc(8px + var(--st));right:calc(10px + var(--sr));display:flex;gap:8px;align-items:flex-start}
+#btnPause{pointer-events:auto;width:48px;height:48px;border-radius:12px;font-size:17px;line-height:1;color:#d9fbff;background:var(--panel);border:1px solid var(--cyan);
+  box-shadow:0 0 10px rgba(25,227,255,.45);touch-action:manipulation;padding:0;cursor:pointer;letter-spacing:.12em}
+#map{width:clamp(84px,25vh,116px);height:clamp(84px,25vh,116px);border-radius:50%;background:rgba(10,6,30,.62);border:2px solid var(--pink);
+  box-shadow:0 0 14px rgba(255,46,136,.5),inset 0 0 16px rgba(25,227,255,.15);display:block}
+/* speed + yaba, bottom centre */
+#speedo{bottom:calc(6px + var(--sb));left:50%;transform:translateX(-50%);text-align:center;width:clamp(170px,27vw,280px)}
+#kmhRow{display:flex;align-items:baseline;justify-content:center;gap:6px}
+#kmh{font-family:Kanit,system-ui,sans-serif;font-style:italic;font-weight:800;font-size:clamp(34px,13.5vh,68px);line-height:.95;color:#eaffff;
+  text-shadow:0 0 10px var(--cyan),0 0 26px rgba(25,227,255,.7),0 2px 2px #000;font-variant-numeric:tabular-nums;min-width:2.1ch;text-align:right;display:inline-block}
+#kmhRow small{font-size:clamp(9px,2.6vh,13px);letter-spacing:.16em;color:#ffb3d6;text-shadow:0 0 8px var(--pink)}
+#speedBar{height:4px;border-radius:3px;background:rgba(10,6,30,.7);overflow:hidden;margin:1px 8% 5px;border:1px solid rgba(25,227,255,.4)}
+#speedFill{height:100%;width:100%;transform:scaleX(0);transform-origin:left center;background:linear-gradient(90deg,var(--cyan) 0 40%,#7dffb0 55%,var(--gold) 70%,var(--pink) 100%)}
+#yabaRow{display:flex;align-items:center;gap:7px;padding:3px 9px 4px;border-radius:10px}
+#yabaLbl{font:700 clamp(8px,2.3vh,11px) Kanit,system-ui,sans-serif;letter-spacing:.08em;color:#ffb3d6;white-space:nowrap;min-width:5.6em;text-align:left}
+#yabaBar{flex:1;height:9px;border-radius:6px;background:rgba(255,255,255,.1);overflow:hidden;border:1px solid rgba(255,46,136,.6)}
+#yabaFill{height:100%;width:100%;transform:scaleX(0);transform-origin:left center;background:linear-gradient(90deg,var(--pink),#ff8ad0 60%,var(--cyan));box-shadow:0 0 10px var(--pink)}
+#pips{display:flex;gap:3px}
+#pips i{width:15px;height:8px;border-radius:5px;border:1px solid rgba(255,179,214,.7);background:transparent;transform:rotate(-28deg)}
+#pips i.on{background:linear-gradient(90deg,#ff2e88 50%,#ffe3f2 50%);box-shadow:0 0 8px var(--pink)}
+body.boost #kmh{color:#ffe3f2;text-shadow:0 0 10px var(--pink),0 0 30px var(--pink),0 2px 2px #000}
+body.boost #yabaRow{border-color:var(--cyan);box-shadow:0 0 16px rgba(25,227,255,.6),inset 0 0 14px rgba(255,46,136,.3)}
+body.down #yabaFill{background:linear-gradient(90deg,#6f8f86,#b8d4c8);box-shadow:none}
+body.down #yabaLbl{color:#cfe9df}
+body.down #kmh{color:#cfe0dc;text-shadow:0 0 8px #7fa39a,0 2px 2px #000;animation:woozy 1.1s ease-in-out infinite}
+@keyframes woozy{0%,100%{transform:rotate(-2deg) translateX(-2px)}50%{transform:rotate(2deg) translateX(2px)}}
+/* popups: bonuses stack under the score */
+#pops{top:calc(clamp(74px,21vh,104px) + var(--st));left:50%;transform:translateX(-50%);display:flex;flex-direction:column;align-items:center;gap:2px;width:60vw}
+.pop{font-size:clamp(13px,4.6vh,24px);letter-spacing:.05em;white-space:nowrap;color:#fff3c4;text-shadow:0 0 10px #ffb020,0 0 24px rgba(255,106,0,.7),0 1px 2px #000;animation:pop 1.5s ease-out forwards}
+.pop span{font:700 .72em Kanit,system-ui,sans-serif;letter-spacing:.02em;margin-right:.5em;opacity:.95}
+.pop b{font-weight:400;margin-left:.55em;color:#d9fbff;text-shadow:0 0 10px var(--cyan),0 1px 2px #000}
+.pop.near{color:#d9fbff;text-shadow:0 0 10px var(--cyan),0 0 24px rgba(25,227,255,.7),0 1px 2px #000}.pop.near b{color:#fff3c4;text-shadow:0 0 10px #ffb020}
+.pop.red{color:#ffd0d6;text-shadow:0 0 10px #ff2e50,0 0 26px #ff2e50,0 1px 2px #000}
+.pop.pill,.pop.pickup{color:#ffd9ec;text-shadow:0 0 10px var(--pink),0 0 26px var(--pink),0 1px 2px #000}
+.pop.clean{color:#d9ffe6;text-shadow:0 0 10px #3dff8a,0 0 24px rgba(61,255,138,.6),0 1px 2px #000}
+.pop.crash{color:#ff9aa6;text-shadow:0 0 10px #ff2e50,0 1px 2px #000;font-size:clamp(12px,3.8vh,19px)}
+.pop.down{color:#cfe9df;text-shadow:0 0 10px #7fa39a,0 1px 2px #000}
+@keyframes pop{0%{opacity:0;transform:translateY(10px) scale(1.5)}12%{opacity:1;transform:none}72%{opacity:1}100%{opacity:0;transform:translateY(-12px) scale(.94)}}
+#stunt{top:calc(clamp(52px,15vh,74px) + var(--st));left:50%;transform:translateX(-50%);font-size:clamp(11px,3.4vh,16px);letter-spacing:.1em;color:#ffe14a;
+  text-shadow:0 0 10px #ffb020,0 0 2px #000;white-space:nowrap;opacity:0;transition:opacity .25s}
 #stunt.show{opacity:1}
-body:not(.playing) .pedal,body:not(.playing) #btnAuto{display:none}
-/* stage 2 temporary race read-outs: clock, progress along the route, countdown, finish panel (stage 4 = the real HUD) */
-#race{top:calc(8px + env(safe-area-inset-top));right:calc(50% + clamp(56px,11vw,96px));text-align:right;color:#fff3c4;text-shadow:0 0 10px #ffb020,0 0 2px #000}
-#timer{font-size:clamp(15px,4.4vh,26px);line-height:1.1;font-variant-numeric:tabular-nums}
-#race small{display:block;font-size:9px;letter-spacing:.2em;color:#ffd9ec;opacity:.85}
-#prog{position:fixed;z-index:5;left:0;right:0;top:0;height:4px;background:rgba(10,6,30,.5);pointer-events:none}
-#progFill{height:100%;width:0;background:linear-gradient(90deg,#ff2e88,#ffcf3a);box-shadow:0 0 8px #ff2e88}
-body:not(.playing) #race,body:not(.playing) #prog,body.free #race,body.free #prog{display:none}
+#hint{bottom:calc(clamp(86px,27vh,128px) + var(--sb));left:50%;transform:translateX(-50%);font-size:11px;letter-spacing:.12em;color:#ffd9ec;white-space:nowrap;transition:opacity .8s}
+#hint.gone{opacity:0}
+/* ---- touch controls: two thumbs. Sizes scale with --bs, see-through with --bo (settings). ---- */
+.ctl{position:fixed;z-index:6;touch-action:none;opacity:var(--bo);color:#fff;background:rgba(10,6,30,.42);border:2px solid currentColor;padding:0;margin:0;line-height:1.05;transition:transform .06s,background .06s}
+.ctl small{display:block;font:700 max(8px,calc(9px*var(--bs))) Kanit,system-ui,sans-serif;letter-spacing:.06em;opacity:.85;margin-top:2px}
+.ctl.on{transform:scale(.94);opacity:1}
+#steerPad{left:calc(12px + var(--sl));bottom:calc(10px + var(--sb));width:calc(clamp(170px,50vh,236px)*var(--bs));height:calc(clamp(104px,31vh,146px)*var(--bs));border:none;background:none;display:grid;
+  grid-template:"d d" 32% "l r" 1fr / 1fr 1fr;gap:5px}
+#steerPad>div{border:2px solid currentColor;background:rgba(10,6,30,.42);display:flex;align-items:center;justify-content:center;flex-direction:column;pointer-events:none;font-family:Bungee,system-ui,sans-serif}
+#padD{grid-area:d;border-radius:14px 14px 6px 6px;color:#ffe14a;font-size:calc(clamp(10px,3vh,14px)*var(--bs));letter-spacing:.08em;flex-direction:row!important;gap:.6em;box-shadow:0 0 12px rgba(255,176,32,.4),inset 0 0 10px rgba(255,176,32,.2)}
+#padD small{margin:0;display:inline}
+#padL,#padR{color:#8feaff;font-size:calc(clamp(26px,9.5vh,44px)*var(--bs));box-shadow:0 0 14px rgba(25,227,255,.45),inset 0 0 12px rgba(25,227,255,.2)}
+#padL{grid-area:l;border-radius:6px 6px 6px 22px}#padR{grid-area:r;border-radius:6px 6px 22px 6px}
+#steerPad.l #padL,#steerPad.r #padR{background:rgba(25,227,255,.42);color:#fff}
+#steerPad.d #padD{background:rgba(255,176,32,.45);color:#fff}
+body.halves #steerPad{display:none}
+#btnDrift{left:calc(16px + var(--sl));bottom:calc(14px + var(--sb));width:calc(clamp(72px,19vh,104px)*var(--bs));height:calc(clamp(72px,19vh,104px)*var(--bs));border-radius:50%;
+  font-size:calc(clamp(12px,3.6vh,17px)*var(--bs));color:#ffe14a;box-shadow:0 0 14px rgba(255,176,32,.5),inset 0 0 12px rgba(255,176,32,.25)}
+#btnDrift.on{background:rgba(255,176,32,.42)}
+body:not(.halves) #btnDrift{display:none}
+#btnGas{right:calc(12px + var(--sr));bottom:calc(10px + var(--sb));width:calc(clamp(88px,26vh,124px)*var(--bs));height:calc(clamp(88px,26vh,124px)*var(--bs));border-radius:50%;
+  font-size:calc(clamp(15px,4.6vh,22px)*var(--bs));color:#7dffb0;box-shadow:0 0 16px rgba(61,255,138,.5),inset 0 0 14px rgba(61,255,138,.25)}
+#btnGas.on{background:rgba(61,255,138,.4)}
+#btnBrake{right:calc(20px + clamp(88px,26vh,124px)*var(--bs) + var(--sr));bottom:calc(10px + var(--sb));width:calc(clamp(70px,20vh,98px)*var(--bs));height:calc(clamp(70px,20vh,98px)*var(--bs));border-radius:50%;
+  font-size:calc(clamp(11px,3.3vh,16px)*var(--bs));color:#ff8a9a;box-shadow:0 0 14px rgba(255,46,80,.5),inset 0 0 12px rgba(255,46,80,.25)}
+#btnBrake.on{background:rgba(255,46,80,.42)}
+#btnYaba{right:calc(18px + clamp(88px,26vh,124px)*var(--bs)*.5 + var(--sr));bottom:calc(18px + clamp(88px,26vh,124px)*var(--bs) + var(--sb));width:calc(clamp(96px,27vh,130px)*var(--bs));height:calc(clamp(46px,12.5vh,60px)*var(--bs));
+  border-radius:999px;font-size:calc(clamp(12px,3.5vh,16px)*var(--bs));color:#ffd9ec;border-color:var(--pink);background:linear-gradient(90deg,rgba(255,46,136,.5) 50%,rgba(255,227,242,.22) 50%);
+  box-shadow:0 0 16px rgba(255,46,136,.6),inset 0 0 12px rgba(255,46,136,.3);transform:rotate(-8deg);display:flex;align-items:center;justify-content:center;gap:.5em}
+#btnYaba small{margin:0;display:inline;font-size:max(9px,calc(10px*var(--bs)))}
+#btnYaba b{font-weight:400;font-size:1.25em;color:#fff;text-shadow:0 0 8px var(--pink)}
+#btnYaba.empty{opacity:calc(var(--bo)*.45);box-shadow:none;background:rgba(10,6,30,.42);border-color:#a08aa8;color:#c9b8d0}
+#btnYaba.ready{animation:ready 1.2s ease-in-out infinite}
+@keyframes ready{50%{box-shadow:0 0 26px rgba(255,46,136,.95),inset 0 0 16px rgba(255,46,136,.5)}}
+body.boost #btnYaba{border-color:var(--cyan);box-shadow:0 0 22px rgba(25,227,255,.8),inset 0 0 14px rgba(25,227,255,.4)}
+/* Low quality has no post pass: the boost and the comedown tint the picture with CSS instead (#fx is display:none on High / Ultra) */
+#fx{position:fixed;inset:0;z-index:4;pointer-events:none;display:none}
+body.lowfx #fx{display:block}
+#fxBoost,#fxDown{position:absolute;inset:0;opacity:0}
+#fxBoost{background:radial-gradient(ellipse at center,transparent 34%,rgba(25,227,255,.26) 70%,rgba(255,46,136,.6) 100%),
+  repeating-conic-gradient(from 0deg at 50% 50%,rgba(255,255,255,0) 0 5deg,rgba(160,245,255,.5) 5.4deg 5.9deg,rgba(255,255,255,0) 6.3deg 13deg,rgba(255,120,200,.45) 13.3deg 13.7deg,rgba(255,255,255,0) 14.1deg 20deg);
+  -webkit-mask-image:radial-gradient(ellipse at center,transparent 26%,#000 80%);mask-image:radial-gradient(ellipse at center,transparent 26%,#000 80%)}
+#fxDown{background:radial-gradient(ellipse at center,rgba(128,150,142,.3) 20%,rgba(40,58,52,.5) 62%,rgba(6,12,10,.9) 100%)}
+/* Low quality has no shader vignette, so use a cheap CSS one instead */
+#grainless{position:fixed;inset:0;z-index:3;pointer-events:none;background:radial-gradient(ellipse at center,transparent 55%,rgba(4,2,14,.55) 100%)}
+/* ---- countdown ---- */
 #count{top:38%;left:50%;transform:translate(-50%,-50%);font-family:Kanit,system-ui,sans-serif;font-style:italic;font-weight:800;font-size:clamp(70px,34vh,220px);line-height:1;color:#fff3c4;
   text-shadow:0 0 14px #ffb020,0 0 44px #ff6a00,0 2px 3px #000;opacity:0}
 #count.show{animation:count .8s ease-out forwards}
 #count.go{color:#d9ffe6;text-shadow:0 0 14px #3dff8a,0 0 44px #19e3ff,0 2px 3px #000}
 @keyframes count{0%{opacity:0;transform:translate(-50%,-50%) scale(1.7)}18%{opacity:1;transform:translate(-50%,-50%) scale(1)}75%{opacity:1}100%{opacity:0;transform:translate(-50%,-50%) scale(.9)}}
-#finish{position:fixed;z-index:9;left:50%;top:46%;transform:translate(-50%,-50%) scale(.9);display:flex;flex-direction:column;align-items:center;gap:1.4vh;text-align:center;
-  padding:2.4vh 5vw 3vh;border-radius:16px;background:rgba(10,6,30,.72);border:2px solid #ffcf3a;box-shadow:0 0 26px rgba(255,176,32,.55),inset 0 0 22px rgba(255,46,136,.25);
-  opacity:0;pointer-events:none;transition:opacity .35s,transform .35s;font-family:Bungee,system-ui,sans-serif}
-#finish.show{opacity:1;pointer-events:auto;transform:translate(-50%,-50%) scale(1)}
-#finish h2{margin:0;font-family:Kanit,system-ui,sans-serif;font-style:italic;font-weight:800;font-size:clamp(20px,7vh,44px);color:#ffe07a;text-shadow:0 0 12px #ffb020}
-#finTime{font-size:clamp(30px,13vh,84px);line-height:1;color:#d9fbff;text-shadow:0 0 12px #19e3ff,0 0 30px #19e3ff;font-variant-numeric:tabular-nums}
-#finBest{font-size:clamp(10px,3vh,16px);letter-spacing:.14em;color:#ffb3d6;text-shadow:0 0 8px #ff2e88}
-.row{display:flex;gap:2.4vw;justify-content:center;flex-wrap:wrap}
-.big{font:clamp(13px,4.2vh,24px) Bungee,system-ui,sans-serif;letter-spacing:.08em;color:#fff3c4;background:rgba(10,6,30,.6);border:2px solid #ffcf3a;border-radius:12px;
-  padding:1.6vh 3vw;min-height:48px;box-shadow:0 0 14px rgba(255,176,32,.5),inset 0 0 12px rgba(255,176,32,.2);touch-action:manipulation;cursor:pointer}
+/* ---- finish + pause panels ---- */
+.sheet{position:fixed;z-index:9;left:50%;top:50%;transform:translate(-50%,-50%) scale(.94);display:flex;flex-direction:column;align-items:center;gap:1.2vh;text-align:center;
+  padding:2vh 3.4vw 2.4vh;border-radius:16px;background:rgba(10,6,30,.82);border:2px solid var(--gold);box-shadow:0 0 26px rgba(255,176,32,.55),inset 0 0 22px rgba(255,46,136,.25);
+  opacity:0;pointer-events:none;visibility:hidden;transition:opacity .25s,transform .25s,visibility 0s .25s;font-family:Bungee,system-ui,sans-serif;max-height:calc(100vh - 12px);max-width:calc(100vw - 16px);box-sizing:border-box}
+.sheet.show{opacity:1;pointer-events:auto;visibility:visible;transition-delay:0s;transform:translate(-50%,-50%) scale(1)}
+.sheet h2{margin:0;font-family:Kanit,system-ui,sans-serif;font-style:italic;font-weight:800;font-size:clamp(18px,6.4vh,40px);color:#ffe07a;text-shadow:0 0 12px #ffb020;line-height:1.1}
+#finGrid{display:grid;grid-template-columns:auto auto;gap:.4vh 4.5vw;align-items:end}
+#finGrid .k{font:700 clamp(9px,2.6vh,13px) Kanit,system-ui,sans-serif;letter-spacing:.1em;color:#ffb3d6}
+#finTime,#finScore{font-size:clamp(26px,10.5vh,64px);line-height:1;font-variant-numeric:tabular-nums}
+#finTime{color:#d9fbff;text-shadow:0 0 12px var(--cyan),0 0 30px var(--cyan)}
+#finScore{color:#fff3c4;text-shadow:0 0 12px #ffb020,0 0 30px #ff6a00}
+#finBest,#finBestScore{white-space:nowrap;font-size:clamp(9px,2.8vh,14px);letter-spacing:.1em;color:#ffb3d6;text-shadow:0 0 8px var(--pink)}
+#finBest.rec,#finBestScore.rec{color:#d9ffe6;text-shadow:0 0 10px #3dff8a}
+#finBreak{font:700 clamp(9px,2.7vh,13px) Kanit,system-ui,sans-serif;letter-spacing:.05em;color:#e8dcff;opacity:.9;max-width:78vw}
+.row{display:flex;gap:2vw;justify-content:center;flex-wrap:wrap}
+.big{font:clamp(13px,4.2vh,24px) Bungee,system-ui,sans-serif;letter-spacing:.08em;color:#fff3c4;background:rgba(10,6,30,.6);border:2px solid var(--gold);border-radius:12px;
+  padding:1.4vh 2.6vw;min-height:48px;box-shadow:0 0 14px rgba(255,176,32,.5),inset 0 0 12px rgba(255,176,32,.2);touch-action:manipulation;cursor:pointer}
 .big small{display:block;font:700 clamp(10px,2.6vh,14px) Kanit,system-ui,sans-serif;letter-spacing:.06em;opacity:.85}
-.big.alt{color:#d9fbff;border-color:#19e3ff;box-shadow:0 0 14px rgba(25,227,255,.45),inset 0 0 12px rgba(25,227,255,.2)}
-#btnMenu{position:fixed;z-index:6;top:calc(96px + env(safe-area-inset-top));right:calc(12px + env(safe-area-inset-right));
-  font:11px Bungee,system-ui,sans-serif;letter-spacing:.06em;color:#c9b8e6;background:rgba(10,6,30,.55);border:1px solid #8a7ab8;border-radius:8px;
-  padding:8px 12px;min-height:36px;touch-action:manipulation}
-body:not(.playing) #btnMenu{display:none}
+.big.alt{color:#d9fbff;border-color:var(--cyan);box-shadow:0 0 14px rgba(25,227,255,.45),inset 0 0 12px rgba(25,227,255,.2)}
+.big.sm{font-size:clamp(11px,3.4vh,18px);padding:1vh 2vw}
+#pause{z-index:12;border-color:var(--cyan);box-shadow:0 0 26px rgba(25,227,255,.5),inset 0 0 22px rgba(255,46,136,.22);gap:1vh;padding:1.4vh 2.4vw 1.8vh;width:min(760px,calc(100vw - 16px))}
+#pause h2{font-size:clamp(16px,5.2vh,30px);color:#d9fbff;text-shadow:0 0 12px var(--cyan)}
+#setGrid{display:grid;grid-template-columns:1fr 1fr;gap:.9vh 2.4vw;width:100%;overflow-y:auto;touch-action:pan-y;overscroll-behavior:contain;padding:2px}
+.set{display:flex;align-items:center;justify-content:space-between;gap:8px;min-height:44px;text-align:left}
+.set label{font:700 clamp(10px,2.8vh,13px) Kanit,system-ui,sans-serif;letter-spacing:.04em;color:#ffd9ec;line-height:1.15}
+.set label small{display:block;color:#c9b8e6;font-size:.86em;opacity:.9}
+.seg{display:flex;gap:4px;flex-shrink:0}
+.seg button{min-height:44px;min-width:44px;padding:0 10px;font-size:clamp(9px,2.7vh,12px);letter-spacing:.04em;color:#c9b8e6;background:rgba(10,6,30,.6);border:1px solid #8a7ab8;border-radius:9px;touch-action:manipulation;cursor:pointer}
+.seg button.on{color:#07051a;background:var(--cyan);border-color:var(--cyan);box-shadow:0 0 10px rgba(25,227,255,.6)}
+.set input[type=range]{-webkit-appearance:none;appearance:none;width:min(46%,190px);height:44px;background:transparent;touch-action:pan-x;margin:0;flex-shrink:0}
+.set input[type=range]::-webkit-slider-runnable-track{height:8px;border-radius:5px;background:rgba(255,255,255,.14);border:1px solid rgba(255,46,136,.6)}
+.set input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:26px;height:26px;margin-top:-10px;border-radius:50%;background:var(--pink);border:2px solid #ffd9ec;box-shadow:0 0 10px var(--pink)}
+.set input[type=range]::-moz-range-track{height:8px;border-radius:5px;background:rgba(255,255,255,.14);border:1px solid rgba(255,46,136,.6)}
+.set input[type=range]::-moz-range-thumb{width:22px;height:22px;border-radius:50%;background:var(--pink);border:2px solid #ffd9ec}
 #bar{width:min(60vw,420px);height:8px;border-radius:6px;background:rgba(255,255,255,.1);border:1px solid rgba(255,179,214,.5);overflow:hidden;margin-top:1vh}
-#barFill{height:100%;width:0;background:linear-gradient(90deg,#ff2e88,#ffcf3a);box-shadow:0 0 10px #ff2e88;transition:width .15s}
+#barFill{height:100%;width:0;background:linear-gradient(90deg,var(--pink),var(--gold));box-shadow:0 0 10px var(--pink);transition:width .15s}
 #start.ready #bar{display:none}
 #start:not(.ready) #modes{display:none}
-/* Low quality has no shader vignette, so use a cheap CSS one instead */
-#grainless{position:fixed;inset:0;z-index:3;pointer-events:none;background:radial-gradient(ellipse at center,transparent 55%,rgba(4,2,14,.55) 100%)}
 #start{position:fixed;inset:0;z-index:10;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:1.2vh;text-align:center;
   background:radial-gradient(ellipse at center,rgba(12,6,30,.35) 0%,rgba(7,5,26,.86) 80%);transition:opacity .5s;padding:16px}
 #start:not(.ready){background:#07051a}
@@ -87,6 +188,9 @@ body:not(.playing) #btnMenu{display:none}
   -webkit-text-stroke:2.5px #ffc4de;filter:drop-shadow(0 0 5px #ff2e88) drop-shadow(0 0 16px #ff2e88) drop-shadow(0 0 40px rgba(255,46,136,.7));padding:0 .2em}
 #sub{margin:0;font-family:Bungee,system-ui,sans-serif;font-size:clamp(16px,6vh,40px);letter-spacing:.18em;color:#d9fbff;text-shadow:0 0 8px #19e3ff,0 0 24px #19e3ff}
 #tap{margin:1vh 0 0;font-size:clamp(13px,4vh,22px);font-weight:700;letter-spacing:.08em;color:#fff3c4;text-shadow:0 0 10px #ffb020;animation:pulse 1.4s ease-in-out infinite}
+#records{font:700 clamp(10px,2.8vh,14px) Kanit,system-ui,sans-serif;letter-spacing:.08em;color:#ffb3d6;text-shadow:0 0 8px var(--pink);min-height:1.2em}
+#build{bottom:calc(6px + var(--sb));left:calc(12px + var(--sl));font-size:10px;color:#c9b8e6;opacity:.6;letter-spacing:.06em;z-index:11}
+body.playing #build{display:none}
 @keyframes pulse{50%{opacity:.35}}
 #rotate{position:fixed;inset:0;z-index:20;display:none;flex-direction:column;align-items:center;justify-content:center;gap:14px;background:#07051a;text-align:center;
   font-family:Bungee,system-ui,sans-serif;color:#d9fbff;text-shadow:0 0 10px #19e3ff;padding:24px}
@@ -94,6 +198,7 @@ body:not(.playing) #btnMenu{display:none}
 @keyframes turn{0%,20%{transform:rotate(0)}60%,100%{transform:rotate(90deg)}}
 #rotate span{font-family:Kanit,system-ui,sans-serif;font-weight:700;color:#ffd9ec;text-shadow:0 0 10px #ff2e88}
 @media (orientation:portrait) and (pointer:coarse){#rotate{display:flex}}
+@media (prefers-reduced-motion:reduce){body.down #kmh{animation:none}}
 </style>
 <script type="importmap">
 {
@@ -108,21 +213,48 @@ body:not(.playing) #btnMenu{display:none}
 <body>
 <canvas id="game"></canvas>
 <div id="grainless" hidden></div>
-<div id="prog"><div id="progFill"></div></div>
+<div id="fx"><div id="fxBoost"></div><div id="fxDown"></div></div>
 
-<div id="fps" class="hud">-- fps</div>
-<button id="quality" class="ui" type="button">Quality: Ultra</button>
-<div id="build" class="hud">Stage 3 · Traffic</div>
-<div id="hint" class="hud">◀ HOLD LEFT &nbsp;·&nbsp; HOLD RIGHT ▶</div>
-<div id="speed" class="hud"><span id="kmh">0</span><small>KM/H</small></div>
-<div id="stunt" class="hud"></div>
-<div id="race" class="hud"><span id="timer">0:00.0</span><small>TIME · เวลา</small></div>
+<!-- top left: position (stage 5), race clock, best time -->
+<div id="hudTL" class="hud panel game-ui">
+  <div class="cell race-only"><small>POS · อันดับ</small><b id="pos">—</b></div>
+  <div class="cell race-only"><small>TIME · เวลา</small><b id="timer">0:00.0</b></div>
+  <div class="cell race-only"><small>BEST · สถิติ</small><b id="best">—</b></div>
+  <div class="cell free-only"><small>MODE · โหมด</small><b>FREE DRIVE</b></div>
+  <div class="cell free-only"><small>BEST SCORE · คะแนนสูงสุด</small><b id="bestFree">—</b></div>
+</div>
+<div id="fps" class="hud game-ui">-- fps</div>
+<!-- top centre: the track, how far along it, the score -->
+<div id="hudTC" class="hud game-ui">
+  <div id="trackName">DRAGON GOLD RUN · YAOWARAT</div>
+  <div id="prog"><div id="progFill"></div><div id="progDot"></div></div>
+  <div id="scoreRow"><span class="lbl">SCORE · คะแนน</span><span id="score">0</span><span id="combo">x1</span></div>
+  <div id="comboBar"><div id="comboFill"></div></div>
+</div>
+<div id="stunt" class="hud game-ui"></div>
+<div id="pops" class="hud game-ui"></div>
+<!-- top right: pause, minimap -->
+<div id="hudTR" class="hud game-ui">
+  <button id="btnPause" class="ui" type="button" aria-label="Pause">II</button>
+  <canvas id="map" width="232" height="232"></canvas>
+</div>
+<!-- bottom centre: speed + Yaba -->
+<div id="speedo" class="hud game-ui">
+  <div id="kmhRow"><span id="kmh">0</span><small>KM/H<br>กม./ชม.</small></div>
+  <div id="speedBar"><div id="speedFill"></div></div>
+  <div id="yabaRow" class="panel"><span id="yabaLbl">YABA · ยาบ้า</span><div id="yabaBar"><div id="yabaFill"></div></div><div id="pips"><i></i><i></i><i></i></div></div>
+</div>
+<div id="hint" class="hud game-ui"></div>
 <div id="count" class="hud"></div>
-<button id="btnMenu" class="ui" type="button">MENU</button>
-<button id="btnAuto" class="ui" type="button">AUTO GAS: ON</button>
-<button id="btnDrift" class="ui pedal" type="button">DRIFT<small>ดริฟท์</small></button>
-<button id="btnBrake" class="ui pedal" type="button">BRAKE<small>เบรก · ถอย</small></button>
-<button id="btnGas" class="ui pedal" type="button">GAS<small>เร่ง</small></button>
+<div id="build" class="hud">Stage 4 · HUD · Yaba · Score</div>
+
+<!-- left thumb: steer (slide up into DRIFT while steering). In "hold sides" mode the pad goes and a DRIFT button takes its place. -->
+<div id="steerPad" class="ui ctl game-ui"><div id="padD">DRIFT<small>ดริฟท์ · slide up</small></div><div id="padL">◀</div><div id="padR">▶</div></div>
+<button id="btnDrift" class="ui ctl game-ui" type="button">DRIFT<small>ดริฟท์</small></button>
+<!-- right thumb: gas, brake / reverse, the pill -->
+<button id="btnYaba" class="ui ctl game-ui" type="button">YABA<small>ยาบ้า</small><b id="yabaN">×1</b></button>
+<button id="btnBrake" class="ui ctl game-ui" type="button">BRAKE<small>เบรก · ถอย</small></button>
+<button id="btnGas" class="ui ctl game-ui" type="button">GAS<small>เร่ง</small></button>
 
 <div id="start">
   <h1 id="logo">ลุงเทอร์โบ</h1>
@@ -133,15 +265,39 @@ body:not(.playing) #btnMenu{display:none}
     <button id="btnRace" class="big" type="button">RACE<small>แข่ง · ประตูจีน → สะพานหัน</small></button>
     <button id="btnFree" class="big alt" type="button">FREE DRIVE<small>ขับเล่น</small></button>
   </div>
+  <div id="records"></div>
 </div>
 
-<div id="finish">
+<div id="finish" class="sheet">
   <h2>เส้นชัย! · FINISH</h2>
-  <div id="finTime">0:00.00</div>
-  <div id="finBest"></div>
+  <div id="finGrid">
+    <div class="k">TIME · เวลา</div><div class="k">SCORE · คะแนน</div>
+    <div id="finTime">0:00.00</div><div id="finScore">0</div>
+    <div id="finBest"></div><div id="finBestScore"></div>
+  </div>
+  <div id="finBreak"></div>
   <div class="row">
     <button id="btnAgain" class="big" type="button">RACE AGAIN<small>แข่งอีกรอบ</small></button>
     <button id="btnFinFree" class="big alt" type="button">FREE DRIVE<small>ขับเล่น</small></button>
+  </div>
+</div>
+
+<div id="pause" class="sheet ui">
+  <h2>หยุดพัก · PAUSED</h2>
+  <div class="row">
+    <button id="btnResume" class="big sm" type="button">RESUME<small>เล่นต่อ</small></button>
+    <button id="btnRestart" class="big sm alt" type="button">RESTART<small>เริ่มใหม่</small></button>
+    <button id="btnMenu" class="big sm alt" type="button">MENU<small>เมนู</small></button>
+  </div>
+  <div id="setGrid">
+    <div class="set"><label>STEERING<small>พวงมาลัย</small></label><div class="seg" data-set="steer"><button type="button" data-v="buttons">◀ ▶ PAD</button><button type="button" data-v="halves">HOLD SIDES</button></div></div>
+    <div class="set"><label>AUTO GAS<small>เร่งอัตโนมัติ</small></label><div class="seg" data-set="autoGas"><button type="button" data-v="true">ON</button><button type="button" data-v="false">OFF</button></div></div>
+    <div class="set"><label>SOUND<small>เสียง</small></label><div class="seg" data-set="sound"><button type="button" data-v="true">ON</button><button type="button" data-v="false">OFF</button></div></div>
+    <div class="set"><label>MUSIC VOLUME<small>เพลง</small></label><input id="setMusic" data-set="music" type="range" min="0" max="1" step="0.05"></div>
+    <div class="set"><label>QUALITY<small>คุณภาพภาพ</small></label><div class="seg" data-set="quality"><button type="button" data-v="low">LOW</button><button type="button" data-v="high">HIGH</button><button type="button" data-v="ultra">ULTRA</button></div></div>
+    <div class="set"><label>VIBRATION<small>สั่น</small></label><div class="seg" data-set="vibrate"><button type="button" data-v="true">ON</button><button type="button" data-v="false">OFF</button></div></div>
+    <div class="set"><label>BUTTON SIZE<small>ขนาดปุ่ม</small></label><input id="setSize" data-set="size" type="range" min="0.75" max="1.35" step="0.05"></div>
+    <div class="set"><label>BUTTON OPACITY<small>ความทึบปุ่ม</small></label><input id="setOpacity" data-set="opacity" type="range" min="0.3" max="1" step="0.05"></div>
   </div>
 </div>
 

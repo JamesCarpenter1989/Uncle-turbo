@@ -29,7 +29,9 @@ import { wheelGeo } from './parts.js';
 import { addPerson } from './human.js';
 
 /** How many movers the main road should carry around the player, and how far the "world" of traffic reaches. */
-export const DENSITY = { main: 36, ahead: 0.72, far: 200, behind: 60, dropAhead: 265, dropBehind: 110, view: 230 };
+// STAGE 4: a RACE carries fewer movers than FREE DRIVE (`race` / `free` -> `main` in reset()), so a tidy run is under two minutes;
+// new traffic appears a little further into the haze (far 236..276 m, drawn to 262 m: ~88% fog).
+export const DENSITY = { main: 36, race: 25, free: 36, ahead: 0.72, far: 236, behind: 60, dropAhead: 292, dropBehind: 110, view: 262 };
 
 // IDM + lane-change character per kind of vehicle.
 //   v0 cruise range (m/s), T headway (s), a accel, b comfy braking, s0 standstill gap, lc = how much faster the next lane
@@ -405,6 +407,7 @@ export function buildTraffic(scene, tex, M, track, city, audio) {
   const dyn = [];                       // items on the main road this frame (movers, tuk-tuk, walls, crossing vehicles)
   const plItem = { s: 0, lat: 0, hw: PL_HW, back: PL_HL, front: PL_HL, speed: 0, player: true, on: false };
   const P = { x: 0, z: 0, vx: 0, vz: 0, on: false, sp: 0 }; // the tuk-tuk this frame
+  const endWall = { s: main.len - 9, lat: 0, hw: 30, bl: 0, bw: 30, back: 0, front: 0, speed: 0, wall: true }; // the road ends at Saphan Han
   let quiet = 0; // race start: nothing comes up from behind during the countdown
   let focus = S0, lastMainI = Math.round(S0 / main.ds), time = 0, spawnCd = 0, soiOn = false, hornAt = -9, soiPedT = 4;
   const stats = { active: 0, main: 0, soi: 0, cross: 0, peds: 0, horns: 0, crashes: 0, lanechanges: 0, stops: 0, turns: 0, maxStill: 0, lights: 0 };
@@ -871,9 +874,14 @@ export function buildTraffic(scene, tex, M, track, city, audio) {
   };
 
   // ---- the frame -----------------------------------------------------------------------------------------
-  const update = (dt, pl, cam, range = DENSITY.view) => {
+  // STAGE 4: the drivers run in the SAME fixed 60 Hz steps as the physics (physics.js calls step() before each of its own),
+  // and what is drawn is the blend of the last two steps, exactly like the tuk-tuk. On a 90 Hz phone the kinematic bodies
+  // used to be sampled at uneven moments (0, 1 or 2 frames of movement per physics step): now body and picture agree.
+  let plRef = null, stepMs = 0;
+  const step = (dt, pl = plRef) => {
     const t0 = performance.now();
-    time += dt; blinkT += dt; quiet -= dt;
+    for (let i = 0; i < pool.length; i++) { const v = pool[i]; v.px = v.x; v.pz = v.z; v.pyaw = v.yaw; }
+    time += dt; quiet -= dt;
     // the tuk-tuk: where it is, and where along Yaowarat (also when it is on another road inside Yaowarat's corridor)
     P.on = !!(pl && pl.active) && !api.blind; /* (api.blind: the test rig's way of making every driver ignore the tuk-tuk) */ P.x = pl ? pl.x : 0; P.z = pl ? pl.z : 0; P.vx = pl ? pl.vx : 0; P.vz = pl ? pl.vz : 0; P.h = pl ? pl.heading : 0;
     plItem.on = false;
@@ -901,7 +909,8 @@ export function buildTraffic(scene, tex, M, track, city, audio) {
     for (let i = 0; i < pool.length; i++) {
       const v = pool[i]; if (!v.active) continue;
       if (v.path === main && !v.man) {
-        if (v.s > END || v.s > focus + DENSITY.dropAhead || v.s < focus - DENSITY.dropBehind) { release(v); continue; }
+        // (stage 4: at the far end of the road nothing vanishes in plain sight: it queues at the end wall and goes once it is out of view)
+        if ((v.s > END && (!v.vis || v.d2 > 160 * 160)) || v.s > focus + DENSITY.dropAhead || v.s < focus - DENSITY.dropBehind) { release(v); continue; }
         v.bl = (v.lat + v.latT) / 2; v.bw = v.hw + Math.abs(v.latT - v.lat) / 2; // the band it takes up: its lane and the one it is moving into
         dyn.push(v); nMain++; if (v.s > focus) nAhead++; if (v.kind === 'bike') nBikes++;
       } else if (v.path !== soi) {
@@ -921,6 +930,7 @@ export function buildTraffic(scene, tex, M, track, city, audio) {
     if (plItem.on) dyn.push(plItem);
     updateCrossings(dt);
     for (const X of crossings) if (X.red) dyn.push(X.wall);
+    dyn.push(endWall);
     if (pl) updateSoi(dt, pl);
     // spawn: keep the road around the tuk-tuk busy (new ones appear beyond the haze ahead, or well behind the camera)
     if ((spawnCd -= dt) <= 0 && nMain < DENSITY.main) {
@@ -965,6 +975,14 @@ export function buildTraffic(scene, tex, M, track, city, audio) {
         if (v.latV * l < 0 || v.st === 'man') v.freeze = 0.4;
       }
     }
+    stats.main = nMain; stats.soi = nSoi; stats.cross = nCross; stats.maxStill = maxStill;
+    stepMs += performance.now() - t0;
+  };
+  /** Once per drawn frame. alpha = how far between the last two steps this frame is (left out: one step of dt, as before stage 4). */
+  const update = (dt, pl, cam, range = DENSITY.view, alpha) => {
+    const t0 = performance.now();
+    plRef = pl; blinkT += dt;
+    if (alpha === undefined) { step(dt, pl); alpha = 1; }
     updatePeds(dt);
     // who is drawn
     const r2 = range * range;
@@ -976,15 +994,26 @@ export function buildTraffic(scene, tex, M, track, city, audio) {
       if (!v.fixed) nAct++;
       if (cam) { const dx = v.x - cx, dz = v.z - cz; v.d2 = dx * dx + dz * dz; v.vis = v.d2 < r2 && dx * fx + dz * fz > -9; } else { v.vis = true; v.d2 = 0; } // near enough, and not behind the camera
     }
-    stats.active = nAct; stats.main = nMain; stats.soi = nSoi; stats.cross = nCross; stats.maxStill = maxStill;
+    stats.active = nAct;
     let np = 0; for (const p of peds) if (p.active) np++;
     stats.peds = np;
     const t1 = performance.now();
+    // draw the blend of the last two steps (a vehicle that was just put somewhere else is not blended), then put the real poses back
+    if (alpha < 1) for (let i = 0; i < pool.length; i++) {
+      const v = pool[i]; v.sx = v.x; v.sz = v.z; v.syaw = v.yaw;
+      if (!v.vis || v.px === undefined) continue;
+      const dx = v.x - v.px, dz = v.z - v.pz;
+      if (dx * dx + dz * dz > 4) continue;
+      let dy = v.yaw - v.pyaw; if (dy > Math.PI) dy -= Math.PI * 2; else if (dy < -Math.PI) dy += Math.PI * 2;
+      v.x = v.px + dx * alpha; v.z = v.pz + dz * alpha; v.yaw = v.pyaw + dy * alpha;
+    }
     draw();
+    if (alpha < 1) for (let i = 0; i < pool.length; i++) { const v = pool[i]; v.x = v.sx; v.z = v.sz; v.yaw = v.syaw; }
     stats.lights = nLights;
     const t2 = performance.now();
-    api.ms += ((t1 - t0) - api.ms) * 0.05; api.msDraw += ((t2 - t1) - api.msDraw) * 0.05;
-    if (t1 - t0 > api.msMax) api.msMax = t1 - t0;
+    const cost = stepMs + (t1 - t0); stepMs = 0;
+    api.ms += (cost - api.ms) * 0.05; api.msDraw += ((t2 - t1) - api.msDraw) * 0.05;
+    if (cost > api.msMax) api.msMax = cost;
   };
 
   /** Everything back to the start (race again / free drive): the start is clear, the traffic is already flowing. */
@@ -993,6 +1022,7 @@ export function buildTraffic(scene, tex, M, track, city, audio) {
     for (const p of peds) p.active = false;
     for (const X of crossings) { X.red = false; X.spawned = false; X.busy = 0; X.t = (X.t % X.cycle) * 0.6; }
     quiet = mode === 'race' ? 9 : 0;
+    DENSITY.main = mode === 'race' ? DENSITY.race : DENSITY.free;
     soiOn = false; focus = s0; dyn.length = 0; nBikes = 0; plItem.on = false; spawnCd = 0; lastMainI = Math.round(s0 / main.ds);
     const a = mode === 'race' ? s0 + 62 : s0 - 80, b = s0 + 255;
     for (let tries = 0, n = 0; tries < 260 && n < DENSITY.main; tries++) {
@@ -1000,7 +1030,7 @@ export function buildTraffic(scene, tex, M, track, city, audio) {
       if (s < 8 || s > END - 25 || (s > s0 - 28 && s < s0 + 50)) continue;
       if (spawnMain(s)) n++;
     }
-    for (const v of list) { v.vis = v.active; v.d2 = 0; }
+    for (const v of list) { v.vis = v.active; v.d2 = 0; v.px = v.x; v.pz = v.z; v.pyaw = v.yaw; }
     updatePeds(0); draw();
   };
 
@@ -1020,7 +1050,7 @@ export function buildTraffic(scene, tex, M, track, city, audio) {
   };
   const api = {
     rootWhy, list, pool, wheelMesh, lightMesh, group, stats, crossings, busStops, peds, statics, KIND, DENSITY, ms: 0, msDraw: 0, msMax: 0, blind: false,
-    update, reset,
+    update, step, reset,
     get dyn() { return dyn; }, get focus() { return focus; },
   };
   reset('race');

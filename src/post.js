@@ -57,13 +57,43 @@ const UP = /* glsl */`
     s += texture2D(tDiffuse, vUv - o.xy).rgb + texture2D(tDiffuse, vUv + o.xy).rgb + texture2D(tDiffuse, vUv - o.zy).rgb + texture2D(tDiffuse, vUv + o.zy).rgb;
     gl_FragColor = vec4(s * (uWeight / 16.0), 1.0);
   }`;
+// STAGE 4: the Yaba boost and its comedown live in this pass too (uBoost / uDown 0..1; both 0 = exactly the approved look,
+// and every tap they add sits behind an `if`, so the normal frame costs what it did).
+//   boost:    chromatic aberration growing towards the edges, more saturation + a pink / cyan push, radial speed lines
+//   comedown: a slow woozy ripple, a short radial smear, washed-out colour, a heavier vignette
+//   uPulse:   the heartbeat (0..1), breathing in the vignette
 const FINAL = /* glsl */`
-  uniform sampler2D tScene, tBloom; uniform float uBloom, uVignette, uGrain, uTime; varying vec2 vUv;
+  uniform sampler2D tScene, tBloom; uniform float uBloom, uVignette, uGrain, uTime, uBoost, uDown, uPulse, uFxT, uAspect, uRush; varying vec2 vUv;
   float hash(vec2 p){ return fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453); }
   void main(){
-    vec3 c = texture2D(tScene, vUv).rgb + texture2D(tBloom, vUv).rgb * uBloom;
-    vec2 d = vUv - 0.5;
-    c *= 1.0 - uVignette * smoothstep(0.2, 0.85, dot(d, d) * 2.0);
+    vec2 d = vUv - 0.5, uv = vUv;
+    float r2 = dot(d, d);
+    vec3 c;
+    if (uBoost > 0.002) {
+      vec2 o = d * (0.004 + 0.04 * r2) * uBoost;
+      c = vec3(texture2D(tScene, uv + o).r, texture2D(tScene, uv).g, texture2D(tScene, uv - o).b);
+    } else if (uDown > 0.002) {
+      uv += vec2(sin(vUv.y * 7.0 + uFxT * 2.1), cos(vUv.x * 5.0 + uFxT * 1.7)) * 0.0045 * uDown;
+      vec2 o = d * 0.022 * uDown;
+      c = (texture2D(tScene, uv).rgb * 2.0 + texture2D(tScene, uv - o).rgb + texture2D(tScene, uv - o * 2.0).rgb) * 0.25;
+    } else c = texture2D(tScene, uv).rgb;
+    c += texture2D(tBloom, uv).rgb * uBloom;
+    float fx = uBoost + uDown;
+    if (fx > 0.002) {
+      float l = dot(c, vec3(0.2126, 0.7152, 0.0722));
+      c = mix(vec3(l), c, 1.0 + 0.42 * uBoost - 0.62 * uDown);
+      c *= mix(vec3(1.0), vec3(1.16, 0.9, 1.2), uBoost * 0.75) * mix(vec3(1.0), vec3(0.8, 0.92, 0.86), uDown);
+      c += vec3(0.02, 0.26, 0.34) * uBoost * smoothstep(0.12, 0.5, r2) * 0.5;      // cyan creeping in from the edges
+      if (uBoost * uRush > 0.002) { // speed lines: only as strong as the tuk-tuk is fast
+        vec2 q = d * vec2(uAspect, 1.0);
+        float rr = length(q), a = atan(q.y, q.x) * 22.28, seg = floor(a), h = hash(vec2(seg, 3.7));
+        float line = smoothstep(0.1 + 0.25 * h, 0.0, abs(fract(a) - 0.5));
+        float head = fract(h * 7.0 + uFxT * (1.3 + h * 1.9));
+        float dash = smoothstep(0.3, 0.0, abs(rr - (0.36 + head * 0.75))) * smoothstep(0.36, 0.72, rr);
+        c += mix(vec3(0.25, 1.5, 1.9), vec3(1.9, 0.45, 1.3), step(0.72, h)) * line * dash * step(0.5, h) * uBoost * uRush * 0.42;
+      }
+    }
+    c *= 1.0 - min(0.95, uVignette + 0.42 * uDown + 0.14 * uPulse * fx) * smoothstep(0.2, 0.85, r2 * 2.0);
     gl_FragColor = vec4(c, 1.0);
     #include <tonemapping_fragment>
     #include <colorspace_fragment>
@@ -85,7 +115,8 @@ export function createPost(renderer, scene, camera, glowMaterial) {
   const down = mat(DOWN(false), { tDiffuse: { value: null }, uTexel: { value: new THREE.Vector2() }, uThreshold: { value: 0 }, uKnee: { value: 0 } });
   const up = mat(UP, { tDiffuse: { value: null }, uTexel: { value: new THREE.Vector2() }, uWeight: { value: LOOK.bloomSpread } },
     { blending: THREE.CustomBlending, blendEquation: THREE.AddEquation, blendSrc: THREE.OneFactor, blendDst: THREE.OneFactor, transparent: true });
-  const final = mat(FINAL, { tScene: { value: null }, tBloom: { value: null }, uBloom: { value: LOOK.bloomStrength }, uVignette: { value: LOOK.vignette }, uGrain: { value: LOOK.grain }, uTime: { value: 0 } }, { toneMapped: true });
+  const final = mat(FINAL, { tScene: { value: null }, tBloom: { value: null }, uBloom: { value: LOOK.bloomStrength }, uVignette: { value: LOOK.vignette }, uGrain: { value: LOOK.grain }, uTime: { value: 0 },
+    uBoost: { value: 0 }, uDown: { value: 0 }, uPulse: { value: 0 }, uFxT: { value: 0 }, uAspect: { value: 1 }, uRush: { value: 1 } }, { toneMapped: true });
 
   let sceneRT = null;
   const mips = [];
@@ -111,6 +142,11 @@ export function createPost(renderer, scene, camera, glowMaterial) {
       glowMaterial.color.setScalar(q.glowBoost);
       api.resize();
     },
+    /** stage 4: boost / comedown amounts 0..1 and the heartbeat pulse (main.js, every frame). Low has no post: the HUD tints it with CSS. */
+    setFx(boost, down, pulse, t, rush = 1) {
+      const u = final.uniforms; u.uRush.value = rush;
+      u.uBoost.value = boost; u.uDown.value = down; u.uPulse.value = pulse; u.uFxT.value = t;
+    },
     /** apply LOOK after changing it at runtime (debug / tuning) */
     applyLook() {
       renderer.toneMappingExposure = LOOK.exposure;
@@ -126,7 +162,7 @@ export function createPost(renderer, scene, camera, glowMaterial) {
       const pr = Math.min(window.devicePixelRatio || 1, q.pixelRatio);
       renderer.setPixelRatio(pr);
       renderer.setSize(w, h);
-      camera.aspect = w / h;
+      camera.aspect = w / h; final.uniforms.uAspect.value = w / h;
       camera.updateProjectionMatrix();
       if (!q.post) { if (sceneRT) { sceneRT.dispose(); sceneRT = null; } return; }
       renderer.getDrawingBufferSize(size);

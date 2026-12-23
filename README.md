@@ -5,7 +5,37 @@ Built with Three.js + Rapier, played in the browser (phone landscape + gamepad),
 
 ## Status
 
-**Stage 3 · traffic and street life** — Yaowarat at night is busy now (`src/traffic.js`, `src/audio.js`):
+**Stage 4 · HUD, touch controls, the Yaba boost, scoring, sound** (`src/hud.js`, `input.js`, `settings.js`, `yaba.js`,
+`score.js`, `audio.js`):
+
+- **HUD**: top left POS (stage 5) · TIME · BEST; top centre the track name, a progress bar with the checkpoints (the
+  Soi Texas stretch marked under it) and SCORE + combo; top right PAUSE and a heading-up minimap (route gold, Soi
+  Texas green, pills pink, traffic as dots, red lights red); bottom centre speed and the YABA meter with the pills
+  in your pocket. Bonuses pop up under the score.
+- **Touch, two thumbs**: left = the ◀ ▶ pad (slide across without lifting; slide **up** into its DRIFT strip to steer
+  and drift with one thumb). Right = GAS (big), BRAKE / REVERSE, and the YABA pill. PAUSE opens the settings:
+  steering (pad / hold the screen sides), AUTO GAS, sound, music volume, quality, vibration, button size and opacity.
+  Saved in `localStorage` (`ut-settings-v1`).
+- **Keys**: arrows / WASD, Space drift, Shift or E Yaba, P or Esc pause, R restart. **Gamepad**: left stick, RT gas,
+  LT brake, A drift, X or RB Yaba, Start pause.
+- **Yaba** (`YABA` in `src/yaba.js`, live at `__UT.YABA`): pink pills float over the road (13 of them: lane lines,
+  junction boxes, three down Soi Texas). You start with 1 and carry up to 3. One pill = 4 s of nitrous to ~160 km/h:
+  wider lens, chromatic aberration, pink / cyan push, speed lines, a pounding heart, a cyan flame from the tail pipe.
+  Then 3 s of **comedown**: washed-out picture, heavy vignette, slow heartbeat, steering that sways and runs a touch
+  late. A second pill during the comedown cancels it, but the next comedown is longer (up to 7.5 s).
+- **Score** (`RULES` in `src/score.js`, live at `__UT.RULES`): near misses (closer = more, cutting them up = more),
+  seconds on two wheels, seconds of drift, red lights run, pills, clean sections. Every bonus raises the combo
+  (x1..x8, 6 s to keep it going); a crash drops it to x1. RACE adds a time bonus under 2:30 and keeps best time and
+  best score; FREE DRIVE scores too (best kept), nothing is timed.
+- **Sound** (all synthesised for now): two-stroke engine putter, tyre squeal, thuds, the boost rush and heartbeat,
+  UI clicks, and a light 3cha beat as race music. **Real tracks**: drop `assets/music/race.mp3` in and list it in
+  `assets/music/tracks.json` (`["race"]`); `audio.playTrack(name)` plays `assets/music/<name>.mp3` on a loop
+  through the music volume and switches the placeholder beat off.
+- **Traffic**: the drivers now move in the physics' fixed 60 Hz steps and are drawn blended between steps (smooth on a
+  90 Hz screen, and the kinematic bodies match the picture). A RACE carries 25 movers on Yaowarat instead of 36
+  (`DENSITY.race` / `.free`). At the far end of the road traffic queues instead of vanishing in view.
+
+Stage 3 · traffic and street life — Yaowarat at night is busy now (`src/traffic.js`):
 
 - **Drivers**: every mover follows whatever is ahead of it with a safe gap (IDM car-following), changes lane when the
   next one is faster and there is room (indicators blink), and uses all four lanes: the kerb lanes are for getting
@@ -48,9 +78,9 @@ Stage 2 · the full Yaowarat road — a point-to-point race of ~1.37 km from the
 Stage 1 driving, unchanged: the tuk-tuk is a real three-wheeler
 (Rapier ray-cast vehicle: one steered front wheel, two driven rear wheels, high centre of gravity, soft springs).
 
-- **Steer**: hold the left / right half of the screen, arrows / A-D, or the left stick. A tap is a lane change;
+- **Steer**: the ◀ ▶ pad (or, as a setting, hold the left / right half of the screen), arrows / A-D, or the left stick. A tap is a lane change;
   the steering self-centres along the road.
-- **GAS / BRAKE / DRIFT** buttons (W-Up / S-Down / Space, RT / LT / A on a gamepad). `AUTO GAS` (top-right, on by
+- **GAS / BRAKE / DRIFT** buttons (W-Up / S-Down / Space, RT / LT / A on a gamepad). `AUTO GAS` (in the settings, on by
   default) cruises at ~49 km/h by itself; GAS takes it to ~70. BRAKE stops, then reverses.
 - **Two-wheel lift**: hold a hard turn at speed and the inside rear wheel comes up. Keep steering into it to hold
   it there, ease off to drop it. Time on two wheels is tracked (`__UT.twoWheel`).
@@ -66,8 +96,8 @@ Tuning: `TUNE` at the top of `src/controller.js` (CoG height, grip, drift, lift,
 `__UT.TUNE.cogHeight = 0.9` in the console takes effect at once. Physics runs at a fixed 60 Hz with
 interpolation (`src/physics.js`); `__UT.physMs` is its cost per frame.
 
-Quality button (top-right) cycles **Ultra → High → Low**. Ultra is the default; if the frame rate stays
-under ~50 fps for 3 s the game steps down one tier by itself. Add `?q=ultra`, `?q=high` or `?q=low` to the
+Quality (PAUSE → settings): **Ultra / High / Low**. Ultra is the default; until you pick one, the game steps
+down a tier by itself if the frame rate stays under ~50 fps for 3 s. Add `?q=ultra`, `?q=high` or `?q=low` to the
 URL to force a tier and switch the auto step-down off.
 
 - Ultra / High: multisampled HDR rendering (4x / 2x), threshold bloom, PBR city sheen, real planar

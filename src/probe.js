@@ -15,7 +15,7 @@ import * as THREE from 'three';
 
 const SIZE = 256;
 const LAYER = 3;                 // what the probes see: buildings, signs, halos, traffic bodies, plain road
-const SEEN = /^(city-?\d|shop-?\d|signs$|cityGlow$|roadStreaks$|roadBasic$|body$|shell$|glow$|halo$)/;
+const SEEN = /^(city\d|shop\d|signs$|cityGlow$|roadStreaks$|roadBasic|body$|shell$|glow$|halo$)/;
 
 export function createProbes(renderer, scene, M, hooks) {
   const cubeRT = new THREE.WebGLCubeRenderTarget(SIZE, { type: THREE.HalfFloatType, generateMipmaps: false });
@@ -25,7 +25,11 @@ export function createProbes(renderer, scene, M, hooks) {
   for (const cam of cube.children) cam.layers.set(LAYER);
   scene.traverse((o) => { if (o.isLight || (o.isMesh && SEEN.test(o.name))) o.layers.enable(LAYER); });
   const pm = new THREE.PMREMGenerator(renderer);
-  let every = 0, face = 0, tick = 0, target = 0, hold = 0, cycle = 0, fade = 0.12, lastZ = 0;
+  let every = 0, face = 0, tick = 0, target = 0, hold = 0, cycle = 0, fade = 0.12, lastX = 0, lastZ = 0;
+  // stage 2: the shader parallax-corrects against the street's box in ROAD space, so each capture remembers the road there:
+  // hooks.frame(x, z) -> [cos, sin of the road's heading, the probe's offset from the centre line, half the street's width]
+  const frameOf = (x, z) => (hooks.frame ? hooks.frame(x, z) : [1, 0, x, 10.3]);
+  let pending = [1, 0, 0, 10.3];
 
   const renderFaces = (from, to) => {
     const restore = hooks.before();
@@ -39,7 +43,8 @@ export function createProbes(renderer, scene, M, hooks) {
   const place = (x, y, z) => { cube.position.set(x, y, z); cube.updateMatrixWorld(true); };
 
   // fixed probe (also sets the CubeCamera up for this renderer's coordinate system)
-  place(0, 2.4, -64);
+  const fx = hooks.fixedAt || [0, -64];
+  place(fx[0], 2.4, fx[1]);
   { const restore = hooks.before(); cube.update(renderer, scene); restore(); }
   const fixed = pm.fromCubemap(cubeRT.texture);
   const A = pm.fromCubemap(cubeRT.texture), B = pm.fromCubemap(cubeRT.texture);
@@ -52,7 +57,8 @@ export function createProbes(renderer, scene, M, hooks) {
     renderFaces(0, 6);
     pm.fromCubemap(cubeRT.texture, A);
     M.probeA.value.copy(cube.position); M.probeB.value.copy(cube.position);
-    M.envMix.value = 0; target = 0; face = 0; tick = 0; hold = 0; cycle = 0; lastZ = z;
+    M.frameA.value.fromArray(frameOf(x, z)); M.frameB.value.copy(M.frameA.value);
+    M.envMix.value = 0; target = 0; face = 0; tick = 0; hold = 0; cycle = 0; lastX = x; lastZ = z;
   };
 
   return {
@@ -65,18 +71,19 @@ export function createProbes(renderer, scene, M, hooks) {
       if (n) { snap(x, z); M.setVehicleEnv(A.texture, B.texture); M.envBox.value = 1; }
       else { M.setVehicleEnv(fixed.texture, fixed.texture); M.envBox.value = 0; M.envMix.value = 0; }
     },
-    /** Call once per frame before the main render. (x, z) = player, vz = its velocity along z (m/s). */
-    update(dt, x, z, vz) {
+    snap,
+    /** Call once per frame before the main render. (x, z) = player, (vx, vz) = its velocity (m/s). */
+    update(dt, x, z, vx, vz) {
       if (!every) return;
-      if (Math.abs(z - lastZ) > 25) { snap(x, z); return; } // teleported (lap wrap): start again from here
-      lastZ = z;
+      if (Math.abs(z - lastZ) + Math.abs(x - lastX) > 25) { snap(x, z); return; } // teleported (race again): start again from here
+      lastX = x; lastZ = z;
       cycle += dt;
       // ease towards the newest probe
       const m = M.envMix.value, step = dt / fade;
       M.envMix.value = target ? Math.min(1, m + step) : Math.max(0, m - step);
       if (face < 6) {
         if (tick++ % every) return;
-        if (face === 0) place(x, 1.25, z + vz * 0.1); // a little ahead of the tuk-tuk
+        if (face === 0) { place(x + vx * 0.1, 1.25, z + vz * 0.1); pending = frameOf(cube.position.x, cube.position.z); } // a little ahead of the tuk-tuk
         renderFaces(face, face + 1); face++;
         return;
       }
@@ -85,6 +92,7 @@ export function createProbes(renderer, scene, M, hooks) {
       hold = 0;
       pm.fromCubemap(cubeRT.texture, target ? A : B);
       (target ? M.probeA : M.probeB).value.copy(cube.position);
+      (target ? M.frameA : M.frameB).value.fromArray(pending);
       target = 1 - target;
       fade = Math.min(0.4, Math.max(0.08, cycle * 0.8)); cycle = 0;
       face = 0; tick = 0;

@@ -45,19 +45,48 @@ html,body{margin:0;height:100%;overflow:hidden;background:#07051a;color:#fff;fon
   text-shadow:0 0 10px #ffb020,0 0 2px #000;white-space:nowrap;opacity:0;transition:opacity .35s}
 #stunt.show{opacity:1}
 body:not(.playing) .pedal,body:not(.playing) #btnAuto{display:none}
-#flash{position:fixed;inset:0;z-index:4;pointer-events:none;background:radial-gradient(circle,#ffd9a0 0%,#ff6aa8 45%,#2a0a3a 100%);opacity:0}
-#flash.fade{animation:flash .7s ease-out}
-@keyframes flash{0%{opacity:.95}100%{opacity:0}}
+/* stage 2 temporary race read-outs: clock, progress along the route, countdown, finish panel (stage 4 = the real HUD) */
+#race{top:calc(8px + env(safe-area-inset-top));right:calc(50% + clamp(56px,11vw,96px));text-align:right;color:#fff3c4;text-shadow:0 0 10px #ffb020,0 0 2px #000}
+#timer{font-size:clamp(15px,4.4vh,26px);line-height:1.1;font-variant-numeric:tabular-nums}
+#race small{display:block;font-size:9px;letter-spacing:.2em;color:#ffd9ec;opacity:.85}
+#prog{position:fixed;z-index:5;left:0;right:0;top:0;height:4px;background:rgba(10,6,30,.5);pointer-events:none}
+#progFill{height:100%;width:0;background:linear-gradient(90deg,#ff2e88,#ffcf3a);box-shadow:0 0 8px #ff2e88}
+body:not(.playing) #race,body:not(.playing) #prog,body.free #race,body.free #prog{display:none}
+#count{top:38%;left:50%;transform:translate(-50%,-50%);font-family:Kanit,system-ui,sans-serif;font-style:italic;font-weight:800;font-size:clamp(70px,34vh,220px);line-height:1;color:#fff3c4;
+  text-shadow:0 0 14px #ffb020,0 0 44px #ff6a00,0 2px 3px #000;opacity:0}
+#count.show{animation:count .8s ease-out forwards}
+#count.go{color:#d9ffe6;text-shadow:0 0 14px #3dff8a,0 0 44px #19e3ff,0 2px 3px #000}
+@keyframes count{0%{opacity:0;transform:translate(-50%,-50%) scale(1.7)}18%{opacity:1;transform:translate(-50%,-50%) scale(1)}75%{opacity:1}100%{opacity:0;transform:translate(-50%,-50%) scale(.9)}}
+#finish{position:fixed;z-index:9;left:50%;top:46%;transform:translate(-50%,-50%) scale(.9);display:flex;flex-direction:column;align-items:center;gap:1.4vh;text-align:center;
+  padding:2.4vh 5vw 3vh;border-radius:16px;background:rgba(10,6,30,.72);border:2px solid #ffcf3a;box-shadow:0 0 26px rgba(255,176,32,.55),inset 0 0 22px rgba(255,46,136,.25);
+  opacity:0;pointer-events:none;transition:opacity .35s,transform .35s;font-family:Bungee,system-ui,sans-serif}
+#finish.show{opacity:1;pointer-events:auto;transform:translate(-50%,-50%) scale(1)}
+#finish h2{margin:0;font-family:Kanit,system-ui,sans-serif;font-style:italic;font-weight:800;font-size:clamp(20px,7vh,44px);color:#ffe07a;text-shadow:0 0 12px #ffb020}
+#finTime{font-size:clamp(30px,13vh,84px);line-height:1;color:#d9fbff;text-shadow:0 0 12px #19e3ff,0 0 30px #19e3ff;font-variant-numeric:tabular-nums}
+#finBest{font-size:clamp(10px,3vh,16px);letter-spacing:.14em;color:#ffb3d6;text-shadow:0 0 8px #ff2e88}
+.row{display:flex;gap:2.4vw;justify-content:center;flex-wrap:wrap}
+.big{font:clamp(13px,4.2vh,24px) Bungee,system-ui,sans-serif;letter-spacing:.08em;color:#fff3c4;background:rgba(10,6,30,.6);border:2px solid #ffcf3a;border-radius:12px;
+  padding:1.6vh 3vw;min-height:48px;box-shadow:0 0 14px rgba(255,176,32,.5),inset 0 0 12px rgba(255,176,32,.2);touch-action:manipulation;cursor:pointer}
+.big small{display:block;font:700 clamp(10px,2.6vh,14px) Kanit,system-ui,sans-serif;letter-spacing:.06em;opacity:.85}
+.big.alt{color:#d9fbff;border-color:#19e3ff;box-shadow:0 0 14px rgba(25,227,255,.45),inset 0 0 12px rgba(25,227,255,.2)}
+#btnMenu{position:fixed;z-index:6;top:calc(96px + env(safe-area-inset-top));right:calc(12px + env(safe-area-inset-right));
+  font:11px Bungee,system-ui,sans-serif;letter-spacing:.06em;color:#c9b8e6;background:rgba(10,6,30,.55);border:1px solid #8a7ab8;border-radius:8px;
+  padding:8px 12px;min-height:36px;touch-action:manipulation}
+body:not(.playing) #btnMenu{display:none}
+#bar{width:min(60vw,420px);height:8px;border-radius:6px;background:rgba(255,255,255,.1);border:1px solid rgba(255,179,214,.5);overflow:hidden;margin-top:1vh}
+#barFill{height:100%;width:0;background:linear-gradient(90deg,#ff2e88,#ffcf3a);box-shadow:0 0 10px #ff2e88;transition:width .15s}
+#start.ready #bar{display:none}
+#start:not(.ready) #modes{display:none}
 /* Low quality has no shader vignette, so use a cheap CSS one instead */
 #grainless{position:fixed;inset:0;z-index:3;pointer-events:none;background:radial-gradient(ellipse at center,transparent 55%,rgba(4,2,14,.55) 100%)}
 #start{position:fixed;inset:0;z-index:10;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:1.2vh;text-align:center;
-  background:radial-gradient(ellipse at center,rgba(12,6,30,.35) 0%,rgba(7,5,26,.86) 80%);transition:opacity .5s;cursor:pointer;padding:16px}
+  background:radial-gradient(ellipse at center,rgba(12,6,30,.35) 0%,rgba(7,5,26,.86) 80%);transition:opacity .5s;padding:16px}
 #start:not(.ready){background:#07051a}
 #start.gone{opacity:0;pointer-events:none}
-#logo{margin:0;font-family:Kanit,system-ui,sans-serif;font-style:italic;font-weight:800;font-size:clamp(48px,24vh,170px);line-height:1.25;color:transparent;
+#logo{margin:0;font-family:Kanit,system-ui,sans-serif;font-style:italic;font-weight:800;font-size:clamp(44px,21vh,150px);line-height:1.25;color:transparent;
   -webkit-text-stroke:2.5px #ffc4de;filter:drop-shadow(0 0 5px #ff2e88) drop-shadow(0 0 16px #ff2e88) drop-shadow(0 0 40px rgba(255,46,136,.7));padding:0 .2em}
 #sub{margin:0;font-family:Bungee,system-ui,sans-serif;font-size:clamp(16px,6vh,40px);letter-spacing:.18em;color:#d9fbff;text-shadow:0 0 8px #19e3ff,0 0 24px #19e3ff}
-#tap{margin:2vh 0 0;font-size:clamp(13px,4vh,22px);font-weight:700;letter-spacing:.08em;color:#fff3c4;text-shadow:0 0 10px #ffb020;animation:pulse 1.4s ease-in-out infinite}
+#tap{margin:1vh 0 0;font-size:clamp(13px,4vh,22px);font-weight:700;letter-spacing:.08em;color:#fff3c4;text-shadow:0 0 10px #ffb020;animation:pulse 1.4s ease-in-out infinite}
 @keyframes pulse{50%{opacity:.35}}
 #rotate{position:fixed;inset:0;z-index:20;display:none;flex-direction:column;align-items:center;justify-content:center;gap:14px;background:#07051a;text-align:center;
   font-family:Bungee,system-ui,sans-serif;color:#d9fbff;text-shadow:0 0 10px #19e3ff;padding:24px}
@@ -79,14 +108,17 @@ body:not(.playing) .pedal,body:not(.playing) #btnAuto{display:none}
 <body>
 <canvas id="game"></canvas>
 <div id="grainless" hidden></div>
-<div id="flash"></div>
+<div id="prog"><div id="progFill"></div></div>
 
 <div id="fps" class="hud">-- fps</div>
 <button id="quality" class="ui" type="button">Quality: Ultra</button>
-<div id="build" class="hud">Stage 1 · tuk-tuk physics</div>
+<div id="build" class="hud">Stage 2 · Yaowarat</div>
 <div id="hint" class="hud">◀ HOLD LEFT &nbsp;·&nbsp; HOLD RIGHT ▶</div>
 <div id="speed" class="hud"><span id="kmh">0</span><small>KM/H</small></div>
 <div id="stunt" class="hud"></div>
+<div id="race" class="hud"><span id="timer">0:00.0</span><small>TIME · เวลา</small></div>
+<div id="count" class="hud"></div>
+<button id="btnMenu" class="ui" type="button">MENU</button>
 <button id="btnAuto" class="ui" type="button">AUTO GAS: ON</button>
 <button id="btnDrift" class="ui pedal" type="button">DRIFT<small>ดริฟท์</small></button>
 <button id="btnBrake" class="ui pedal" type="button">BRAKE<small>เบรก · ถอย</small></button>
@@ -96,6 +128,21 @@ body:not(.playing) .pedal,body:not(.playing) #btnAuto{display:none}
   <h1 id="logo">ลุงเทอร์โบ</h1>
   <p id="sub">UNCLE TURBO</p>
   <p id="tap">กำลังโหลด · LOADING…</p>
+  <div id="bar"><div id="barFill"></div></div>
+  <div id="modes" class="row">
+    <button id="btnRace" class="big" type="button">RACE<small>แข่ง · ประตูจีน → สะพานหัน</small></button>
+    <button id="btnFree" class="big alt" type="button">FREE DRIVE<small>ขับเล่น</small></button>
+  </div>
+</div>
+
+<div id="finish">
+  <h2>เส้นชัย! · FINISH</h2>
+  <div id="finTime">0:00.00</div>
+  <div id="finBest"></div>
+  <div class="row">
+    <button id="btnAgain" class="big" type="button">RACE AGAIN<small>แข่งอีกรอบ</small></button>
+    <button id="btnFinFree" class="big alt" type="button">FREE DRIVE<small>ขับเล่น</small></button>
+  </div>
 </div>
 
 <div id="rotate">

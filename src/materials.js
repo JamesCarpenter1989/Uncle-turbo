@@ -58,7 +58,7 @@ export function buildMaterials(tex) {
   M.glow = glowMat();
   M.glowRoad = glowMat(); // fake wet-road streaks: dimmed when the real reflection is on
   // Pedestrians: unlit like the rest of the Low-tier city, but animated in the
-  // vertex shader from the `anim` attribute [pivotX, pivotZ, phase, walkSpeed].
+  // vertex shader from the `anim` attribute [pivotX, pivotZ, phase, walkSpeed] (in the cluster's own space: crowd.js).
   M.uTime = { value: 0 };
   // stage 1: where the tuk-tuk is [x, z, vx, vz]. Pedestrians hop out of its way (no collisions, no gore: comedy only).
   M.uPlayer = { value: new THREE.Vector4(0, 9999, 0, 0) };
@@ -77,6 +77,7 @@ vec2 utRot(vec2 p, float a) { float c = cos(a), s = sin(a); return vec2(p.x * c 
   {
     vec3 nrm = normal;
     float ph = anim.z, part = rig.x;
+    float wz = anim.y, wx = 0.0; // where this person is along / across the pavement right now
     if (abs(anim.w) < 0.01) {            // standing / sitting: shift weight, breathe, look about
       float hgt = max(transformed.y - (part > 9.5 ? rig.y : 0.16), 0.0);
       float s1 = sin(uTime * 0.9 + ph), s2 = sin(uTime * 0.57 + ph * 1.7);
@@ -110,25 +111,32 @@ vec2 utRot(vec2 p, float a) { float c = cos(a), s = sin(a); return vec2(p.x * c 
         transformed.z += tw * (transformed.x - anim.x) * dir - dir * 0.03 * max(transformed.y - 1.0, 0.0);
       }
       transformed.y += (0.5 - 0.5 * cos(cyc * 2.0)) * 0.022;
-      float zz = anim.y - anim.w * uTime; // strolling along the pavement, wrapping round the block
-      transformed.z += (mod(zz + 205.0, 222.0) - 205.0) - anim.y;
+      // strolling up and down a beat of +-12 m (crowd.js WALK_RANGE); at the ends they step into / out of a shop
+      wz = mod(anim.y - anim.w * uTime + 12.0, 24.0) - 12.0;
+      transformed.z += wz - anim.y;
+      wx = smoothstep(8.5, 11.5, abs(wz)) * 4.4;
+      transformed.x += wx;
     }
     {                                    // the tuk-tuk is coming: jump clear (sideways, with a little hop), then wander back
-      vec2 me = vec2(anim.x, abs(anim.w) < 0.01 ? anim.y : mod(anim.y - anim.w * uTime + 205.0, 222.0) - 205.0);
-      float fast = clamp(length(uPlayer.zw) / 8.0, 0.0, 1.0);
-      vec2 d = me - (uPlayer.xy + uPlayer.zw * 0.28);   // from where the tuk-tuk will be in a moment
+      // (people are instanced clusters: bring the tuk-tuk into the cluster's own space)
+      mat3 rt = transpose(mat3(instanceMatrix));
+      vec2 pl = (rt * (vec3(uPlayer.x, 0.0, uPlayer.y) - instanceMatrix[3].xyz)).xz;
+      vec2 pv = (rt * vec3(uPlayer.z, 0.0, uPlayer.w)).xz;
+      vec2 me = vec2(anim.x + wx, wz);
+      float fast = clamp(length(pv) / 8.0, 0.0, 1.0);
+      vec2 d = me - (pl + pv * 0.28);   // from where the tuk-tuk will be in a moment
       float dist = length(d);
       float reach = 1.5 + 1.3 * fast;
       float c = 1.0 - smoothstep(reach * 0.45, reach, dist);
       if (c > 0.0) {
-        vec2 dir = dist > 0.05 ? d / dist : vec2(anim.x >= 0.0 ? 1.0 : -1.0, 0.0);
-        dir = normalize(dir + vec2((anim.x >= 0.0 ? 1.0 : -1.0) * 0.35, 0.0)); // prefer the shop side
+        vec2 dir = dist > 0.05 ? d / dist : vec2(1.0, 0.0);
+        dir = normalize(dir + vec2(0.35, 0.0)); // prefer the shop side (+x in a cluster)
         transformed.xz += dir * c * (1.2 + 0.7 * fast);
         transformed.y += sin(c * 3.14159) * (0.1 + 0.3 * fast) + c * 0.05 * fast;
       }
     }
     // street lighting: warm shop light from the facade side, neon from the road side, sodium from above
-    float sx = anim.x >= 0.0 ? 1.0 : -1.0;
+    float sx = 1.0;
     vec3 lit = vec3(0.42, 0.38, 0.56) * (0.8 + 0.2 * nrm.y)
       + vec3(1.0, 0.76, 0.52) * max(dot(nrm, normalize(vec3(sx * 0.9, 0.25, 0.25))), 0.0) * 0.85
       + vec3(0.95, 0.4, 0.8) * max(dot(nrm, normalize(vec3(-sx * 0.8, 0.3, 0.5))), 0.0) * 0.42
@@ -136,7 +144,7 @@ vec2 utRot(vec2 p, float a) { float c = cos(a), s = sin(a); return vec2(p.x * c 
     vColor.rgb *= lit;
   }`);
   };
-  M.people.customProgramCacheKey = () => 'people3';
+  M.people.customProgramCacheKey = () => 'people4';
   M.road = new THREE.MeshBasicMaterial({ map: tex.asphalt.albedo, color: 0x8c86b4 }); // Low tier road
   // Road paint sits a hair above the asphalt; polygonOffset stops z-fighting far away.
   M.paintLines = new THREE.MeshBasicMaterial({
@@ -153,6 +161,7 @@ vec2 utRot(vec2 p, float a) { float c = cos(a), s = sin(a); return vec2(p.x * c 
   M.envMix = { value: 0 };
   M.envB = { value: null };
   M.probeA = { value: new THREE.Vector3() }; M.probeB = { value: new THREE.Vector3() }; // where each probe was captured
+  M.frameA = { value: new THREE.Vector4(1, 0, 0, 10.3) }; M.frameB = { value: new THREE.Vector4(1, 0, 0, 10.3) }; // the street at each probe (road space)
   M.envBox = { value: 0 };                                                              // 1 = parallax-correct the probes
   const vehOpts = () => ({
     map: tex.veh.texture, normalMap: tex.veh.detail, normalScale: new THREE.Vector2(1, 1), vertexColors: true,
@@ -181,6 +190,7 @@ export function pbrPatch(mat, M) {
     shader.uniforms.envMapB = M.envB;
     shader.uniforms.uEnvMix = M.envMix;
     shader.uniforms.uProbeA = M.probeA; shader.uniforms.uProbeB = M.probeB; shader.uniforms.uEnvBox = M.envBox;
+    shader.uniforms.uFrameA = M.frameA; shader.uniforms.uFrameB = M.frameB;
     shader.vertexShader = shader.vertexShader
       .replace('#include <common>', '#include <common>\nattribute vec4 pbr;\nvarying vec4 vPbr;')
       .replace('#include <begin_vertex>', '#include <begin_vertex>\n  vPbr = pbr;');
@@ -205,12 +215,19 @@ export function pbrPatch(mat, M) {
       .replace('#include <envmap_physical_pars_fragment>', `#ifdef ENVMAP_TYPE_CUBE_UV
   uniform sampler2D envMapB;
   uniform vec3 uProbeA, uProbeB;
+  uniform vec4 uFrameA, uFrameB;
   uniform float uEnvBox;
-  vec3 utBox( vec3 dir, vec3 wp, vec3 probe ) {
-    vec3 d = dir + step( abs( dir ), vec3( 1e-5 ) ) * 1e-5;
-    vec3 bmin = vec3( -10.3, -0.02, probe.z - 90.0 ), bmax = vec3( 10.3, 45.0, probe.z + 90.0 );
-    vec3 t = max( ( bmax - wp ) / d, ( bmin - wp ) / d );
-    return normalize( wp + d * max( min( t.x, min( t.y, t.z ) ), 0.0 ) - probe );
+  // fr = the street at the probe: ( cos, sin of its heading, the probe's offset from the centre line, half the street's width )
+  vec3 utBox( vec3 dir, vec3 wp, vec3 probe, vec4 fr ) {
+    vec3 rel = wp - probe;
+    vec3 ld = vec3( dir.x * fr.x + dir.z * fr.y, dir.y, dir.z * fr.x - dir.x * fr.y );
+    vec3 lp = vec3( rel.x * fr.x + rel.z * fr.y, wp.y, rel.z * fr.x - rel.x * fr.y );
+    vec3 d = ld + step( abs( ld ), vec3( 1e-5 ) ) * 1e-5;
+    vec3 bmin = vec3( - fr.w - fr.z, -0.02, -90.0 ), bmax = vec3( fr.w - fr.z, 45.0, 90.0 );
+    vec3 t = max( ( bmax - lp ) / d, ( bmin - lp ) / d );
+    vec3 hit = lp + d * max( min( t.x, min( t.y, t.z ) ), 0.0 );
+    hit.y -= probe.y;
+    return normalize( vec3( hit.x * fr.x - hit.z * fr.y, hit.y, hit.x * fr.y + hit.z * fr.x ) );
   }
   vec4 utEnv( vec3 dir, float rough ) {
     vec4 a = textureCubeUV( envMap, dir, rough );
@@ -220,8 +237,8 @@ export function pbrPatch(mat, M) {
   vec4 utEnvRefl( vec3 dir, float rough ) {
     if ( uEnvBox < 0.5 ) return textureCubeUV( envMap, dir, rough );
     vec3 wp = cameraPosition + ( vec4( - vViewPosition, 0.0 ) * viewMatrix ).xyz;
-    vec4 a = textureCubeUV( envMap, utBox( dir, wp, uProbeA ), rough );
-    if ( uEnvMix > 0.002 ) a = mix( a, textureCubeUV( envMapB, utBox( dir, wp, uProbeB ), rough ), uEnvMix );
+    vec4 a = textureCubeUV( envMap, utBox( dir, wp, uProbeA, uFrameA ), rough );
+    if ( uEnvMix > 0.002 ) a = mix( a, textureCubeUV( envMapB, utBox( dir, wp, uProbeB, uFrameB ), rough ), uEnvMix );
     return a;
   }
 #endif
@@ -229,6 +246,6 @@ export function pbrPatch(mat, M) {
         .replace('textureCubeUV( envMap, envMapRotation * worldNormal, 1.0 )', 'utEnv( envMapRotation * worldNormal, 1.0 )')
         .replace('textureCubeUV( envMap, envMapRotation * reflectVec, roughness )', 'utEnvRefl( envMapRotation * reflectVec, roughness )'));
   };
-  mat.customProgramCacheKey = () => 'pbrPatch4';
+  mat.customProgramCacheKey = () => 'pbrPatch5';
   return mat;
 }

@@ -1,10 +1,11 @@
-// physics.js — STAGE 1: the Rapier world. Street colliders, the tuk-tuk, kinematic traffic, scatterable props.
+// physics.js — the Rapier world. Colliders made per chunk of the route as the tuk-tuk nears them (stage 2), the tuk-tuk,
+// kinematic traffic, scatterable props.
 // No three.js / DOM in here (RAPIER and plain data are passed in) so it also runs headless in node.
 //
-//   const phys = createPhysics(RAPIER, { street, obstacles, props, traffic });
+//   const phys = createPhysics(RAPIER, { chunks, props, traffic, start, roadHeading, recoverSpot });
 //   phys.update(dt, input)      fixed 60 Hz steps + interpolation (ctrl.pose, phys.props[i].pose)
 //   phys.ctrl                   the TukTukController (controller.js)
-//   phys.wrap(dz)               lap wrap: moves the tuk-tuk, resets the props
+//   phys.reset(x, z, heading)   race again: tuk-tuk back at the start, props back in place
 //   phys.ms                     average physics cost per rendered frame (ms)
 //   phys.dispose()              frees every WASM object
 import { TukTukController, GROUPS, TUNE } from './controller.js';
@@ -18,75 +19,76 @@ export const PROP_TYPES = {
   bin: { shape: 'box', hx: 0.26, hy: 0.485, hz: 0.26, mass: 9, friction: 0.55, restitution: 0.2 },
 };
 
+/**
+ * o: { chunks: [{ x, z, r, statics: [...], props: [indices] }], props: [{ type, x, y, z, yaw }] (city.js),
+ *      traffic: [{ x, z, yaw, box }], start: { x, z, heading }, roadHeading(x, z, heading), recoverSpot(x, z, heading) }
+ * The static colliders and the scatter props of a chunk are only created when the tuk-tuk gets within NEAR metres of it,
+ * and removed again beyond FAR.
+ */
+const NEAR = 110, FAR = 180;
 export function createPhysics(RAPIER, o) {
-  const S = o.street;
   const world = new RAPIER.World({ x: 0, y: -9.81, z: 0 });
   world.timestep = STEP;
   const fixed = (desc, groups, friction = 0.6, restitution = 0.05) =>
     world.createCollider(desc.setCollisionGroups(groups).setFriction(friction).setRestitution(restitution));
+  const yawQ = (yaw) => ({ x: 0, y: Math.sin(yaw / 2), z: 0, w: Math.cos(yaw / 2) });
 
-  // ---- the street: road, kerb ramps + pavements, shop fronts, end walls ------------------------
-  const z0 = (S.zFront ?? 34), z1 = (S.zBack ?? -262), zc = (z0 + z1) / 2, hz = (z0 - z1) / 2 + 10;
-  const edge = S.halfRoad, wall = S.halfRoad + S.sidewalk, kerbH = S.kerbHeight ?? 0.165;
-  fixed(RAPIER.ColliderDesc.cuboid(60, 1, hz).setTranslation(0, -1, zc), GROUPS.GROUND, 0.7);
-  for (const side of [-1, 1]) {
-    // kerb + pavement as one long wedge-fronted slab: the kerb is a bump the wheels can climb
-    const a = side * (edge - 0.2), b = side * (edge + 0.03), c = side * (wall + 0.6);
-    const pts = [];
-    for (const z of [zc - hz, zc + hz]) pts.push(a, 0, z, b, kerbH, z, c, kerbH, z, c, -0.6, z, a, -0.6, z);
-    fixed(RAPIER.ColliderDesc.convexHull(new Float32Array(pts)), GROUPS.GROUND, 0.7);
-    // shop fronts: one smooth wall (the recessed shop mouths are scenery), low friction so a glancing hit slides along
-    fixed(RAPIER.ColliderDesc.cuboid(1.5, 6, hz).setTranslation(side * (wall + 1.5), 6, zc), GROUPS.STATIC, 0.12, 0.15);
-  }
-  fixed(RAPIER.ColliderDesc.cuboid(30, 6, 1).setTranslation(0, 6, (S.zWallFront ?? 26) + 1), GROUPS.STATIC, 0.2);
-  fixed(RAPIER.ColliderDesc.cuboid(30, 6, 1).setTranslation(0, 6, (S.zWallBack ?? -250) - 1), GROUPS.STATIC, 0.2);
-
-  // ---- fixed street furniture: poles, gate pillars, carts, parked scooters ... (from city.js) -----
-  for (const ob of o.obstacles || []) {
+  // ---- the ground: every road is flat, so one big slab. Kerbs + pavements, shop fronts and street furniture come per chunk. ----
+  fixed(RAPIER.ColliderDesc.cuboid(3000, 1, 3000).setTranslation(0, -1, -650), GROUPS.GROUND, 0.7);
+  const makeStatic = (ob) => {
     let d;
+    if (ob.shape === 'hull') { // kerb + pavement as a wedge-fronted slab: the kerb is a bump the wheels can climb
+      d = RAPIER.ColliderDesc.convexHull(new Float32Array(ob.pts));
+      if (!d) return null;
+      return fixed(d, GROUPS.GROUND, 0.7);
+    }
     if (ob.shape === 'cyl') d = RAPIER.ColliderDesc.cylinder(ob.hh, ob.r).setTranslation(ob.x, (ob.y ?? 0) + ob.hh, ob.z);
     else {
       d = RAPIER.ColliderDesc.cuboid(ob.hx, ob.hy, ob.hz).setTranslation(ob.x, (ob.y ?? 0) + ob.hy, ob.z);
-      if (ob.yaw) d.setRotation({ x: 0, y: Math.sin(ob.yaw / 2), z: 0, w: Math.cos(ob.yaw / 2) });
+      if (ob.yaw) d.setRotation(yawQ(ob.yaw));
     }
-    fixed(d, GROUPS.STATIC, ob.friction ?? 0.3, ob.restitution ?? 0.15);
-  }
+    return fixed(d, GROUPS.STATIC, ob.friction ?? 0.3, ob.restitution ?? 0.15);
+  };
 
   // ---- the tuk-tuk ---------------------------------------------------------------------------
-  const ctrl = new TukTukController(RAPIER, world, { x: 0, z: 0, limitX: edge - 1.4, roadHeading: o.roadHeading });
+  const st = o.start || { x: 0, z: 0, heading: 0 };
+  const ctrl = new TukTukController(RAPIER, world, { x: st.x, z: st.z, roadHeading: o.roadHeading, recoverSpot: o.recoverSpot });
 
-  // ---- traffic: kinematic boxes that follow the traffic "AI" (vehicles.js) and shove the tuk-tuk ------
+  // ---- traffic: kinematic boxes that follow the traffic (vehicles.js: position + yaw) and shove the tuk-tuk ------
   const traffic = (o.traffic || []).map((v) => {
     const b = v.box; // { min:[x,y,z], max:[x,y,z] } in the vehicle's own space
-    const body = world.createRigidBody(RAPIER.RigidBodyDesc.kinematicPositionBased().setTranslation(v.x, 0, v.z));
+    const body = world.createRigidBody(RAPIER.RigidBodyDesc.kinematicPositionBased().setTranslation(v.x, 0, v.z).setRotation(yawQ(v.yaw)));
     const hx = (b.max[0] - b.min[0]) / 2, hy = (b.max[1] - b.min[1]) / 2 - 0.1, hz2 = (b.max[2] - b.min[2]) / 2, r = Math.min(0.18, hx * 0.4);
     world.createCollider(RAPIER.ColliderDesc.roundCuboid(Math.max(0.05, hx - r), hy - r, hz2 - r, r)
       .setTranslation((b.max[0] + b.min[0]) / 2, (b.max[1] + b.min[1]) / 2 + 0.1, (b.max[2] + b.min[2]) / 2)
       .setCollisionGroups(GROUPS.TRAFFIC).setFriction(0.3).setRestitution(0.2), body);
-    return { v, body, x: v.x, z: v.z, hx, hz: hz2 };
+    return { v, body, x: v.x, z: v.z, yaw: v.yaw, hx, hz: hz2 };
   });
   const syncTraffic = () => {
     for (const t of traffic) {
-      const x = t.v.x, z = t.v.z;
-      if (x === t.x && z === t.z) continue;
-      if (Math.abs(z - t.z) > 4 || Math.abs(x - t.x) > 4) t.body.setTranslation({ x, y: 0, z }, true); // wrapped round the block
-      else t.body.setNextKinematicTranslation({ x, y: 0, z });
-      t.x = x; t.z = z;
+      const x = t.v.x, z = t.v.z, yaw = t.v.yaw;
+      if (x === t.x && z === t.z && yaw === t.yaw) continue;
+      if (Math.abs(z - t.z) > 4 || Math.abs(x - t.x) > 4) { t.body.setTranslation({ x, y: 0, z }, true); t.body.setRotation(yawQ(yaw), true); } // put somewhere else
+      else { t.body.setNextKinematicTranslation({ x, y: 0, z }); t.body.setNextKinematicRotation(yawQ(yaw)); }
+      t.x = x; t.z = z; t.yaw = yaw;
     }
   };
 
-  // ---- scatterable props: light dynamic bodies, asleep until something hits them ----------------------
+  // ---- scatterable props: light dynamic bodies, asleep until something hits them. Bodies are made with their chunk. ----
   const props = (o.props || []).map((p, index) => {
-    const t = PROP_TYPES[p.type], y = p.y ?? 0;
-    const q0 = { x: 0, y: Math.sin((p.yaw || 0) / 2), z: 0, w: Math.cos((p.yaw || 0) / 2) };
-    const body = world.createRigidBody(RAPIER.RigidBodyDesc.dynamic().setTranslation(p.x, y, p.z).setRotation(q0)
+    const y = p.y ?? 0, q0 = yawQ(p.yaw || 0);
+    return { index, type: p.type, def: p, body: null, home: { x: p.x, y, z: p.z, q: q0 }, pose: { x: p.x, y, z: p.z, q: { ...q0 } }, prev: { x: p.x, y, z: p.z }, moved: false, awake: false, dirty: false };
+  });
+  const live = []; // the props that have a body
+  const makeProp = (p) => {
+    const t = PROP_TYPES[p.type];
+    const body = world.createRigidBody(RAPIER.RigidBodyDesc.dynamic().setTranslation(p.home.x, p.home.y, p.home.z).setRotation(p.home.q)
       .setLinearDamping(0.15).setAngularDamping(0.6).setCanSleep(true).setSleeping(true));
     const hy = t.shape === 'cyl' ? t.hh : t.hy;
     const d = t.shape === 'cyl' ? RAPIER.ColliderDesc.cylinder(t.hh, t.r) : RAPIER.ColliderDesc.cuboid(t.hx, t.hy, t.hz);
     world.createCollider(d.setTranslation(0, hy, 0).setMass(t.mass).setFriction(t.friction).setRestitution(t.restitution).setCollisionGroups(GROUPS.PROP), body);
-    const pose = { x: p.x, y, z: p.z, q: { ...q0 } };
-    return { index, type: p.type, def: p, body, home: { x: p.x, y, z: p.z, q: q0 }, pose, prev: { x: p.x, y, z: p.z }, moved: false, awake: false, dirty: true };
-  });
+    p.body = body; live.push(p); byHandle.set(body.handle, p);
+  };
   let scattered = 0;
   const resetProp = (p) => {
     p.body.setTranslation(p.home, false); p.body.setRotation(p.home.q, false);
@@ -95,24 +97,71 @@ export function createPhysics(RAPIER, o) {
     p.pose.cx = undefined; p.moved = false; p.awake = false; p.dirty = true;
   };
   let propTick = 0;
-  const stepProps = () => { // after world.step(): remember where the moving ones are
+  const far = (ax, az, bx, bz, d) => (ax - bx) * (ax - bx) + (az - bz) * (az - bz) > d * d;
+  const byHandle = new Map();  // rigid-body handle -> prop
+  let active = [], was = [];
+  const movedList = [];        // knocked over at some point: put back once the tuk-tuk is far away
+  const touch = (b) => {
+    const p = byHandle.get(b.handle);
+    if (!p) return;
+    const t = b.translation(), q = b.rotation();
+    p.prev.x = p.pose.cx ?? t.x; p.prev.y = p.pose.cy ?? t.y; p.prev.z = p.pose.cz ?? t.z;
+    p.pose.cx = t.x; p.pose.cy = t.y; p.pose.cz = t.z;
+    p.pose.q.x = q.x; p.pose.q.y = q.y; p.pose.q.z = q.z; p.pose.q.w = q.w;
+    if (!p.moved && (Math.abs(t.x - p.home.x) + Math.abs(t.z - p.home.z) > 0.25 || Math.abs(q.x) + Math.abs(q.z) > 0.2)) { p.moved = true; scattered++; movedList.push(p); }
+    if (t.y < -5) { resetProp(p); return; }
+    p.awake = true; p.dirty = true; p.tick = propTick;
+    active.push(p);
+  };
+  const stepProps = () => { // after world.step(): remember where the moving ones are (only the awake bodies are visited)
     propTick++;
-    for (const p of props) {
-      const awake = !p.body.isSleeping();
-      if (!awake && !p.awake) {
-        // knocked-over props put themselves back once the tuk-tuk is far down the street
-        if (p.moved && (propTick + p.index) % 30 === 0 && Math.abs(ctrl.cur.z - p.home.z) > 75 && Math.abs(ctrl.cur.z - p.pose.z) > 75) resetProp(p);
-        continue;
+    const t = was; was = active; active = t; active.length = 0;
+    world.forEachActiveRigidBody(touch);
+    for (const p of was) if (p.tick !== propTick && p.awake) { // came to rest: one last update of its mesh
+      p.awake = false; p.dirty = true;
+      if (p.pose.cx !== undefined) { p.pose.x = p.pose.cx; p.pose.y = p.pose.cy; p.pose.z = p.pose.cz; }
+    }
+    if (propTick % 30 === 0) {
+      for (let i = movedList.length - 1; i >= 0; i--) {
+        const p = movedList[i];
+        if (!p.moved || !p.body) { movedList.splice(i, 1); continue; }
+        if (!p.awake && far(ctrl.cur.x, ctrl.cur.z, p.home.x, p.home.z, 75) && far(ctrl.cur.x, ctrl.cur.z, p.pose.x, p.pose.z, 75)) { resetProp(p); movedList.splice(i, 1); }
       }
-      const t = p.body.translation(), q = p.body.rotation();
-      p.prev.x = p.pose.cx ?? t.x; p.prev.y = p.pose.cy ?? t.y; p.prev.z = p.pose.cz ?? t.z;
-      p.pose.cx = t.x; p.pose.cy = t.y; p.pose.cz = t.z;
-      p.pose.q.x = q.x; p.pose.q.y = q.y; p.pose.q.z = q.z; p.pose.q.w = q.w;
-      if (!p.moved && (Math.abs(t.x - p.home.x) + Math.abs(t.z - p.home.z) > 0.25 || Math.abs(q.x) + Math.abs(q.z) > 0.2)) { p.moved = true; scattered++; }
-      if (t.y < -5) { resetProp(p); continue; }
-      p.awake = awake; p.dirty = true;
     }
   };
+
+  // ---- chunks: colliders appear as the tuk-tuk approaches, and go again when it has left them far behind --------
+  // (a Rapier step costs time for every body and collider in the world, asleep or not: ~0.2 ms with the 5 or 6 chunks
+  // round the tuk-tuk, ~3 ms with the whole route loaded)
+  const chunks = o.chunks || [];
+  let made = 0, statics = 0, lastX = Infinity, lastZ = Infinity;
+  const unmake = (c) => {
+    for (const col of c.cols) world.removeCollider(col, false);
+    statics -= c.cols.length; c.cols = null;
+    for (const i of c.props) {
+      const p = props[i]; if (!p.body) continue;
+      byHandle.delete(p.body.handle); world.removeRigidBody(p.body); p.body = null;
+      p.pose.x = p.prev.x = p.home.x; p.pose.y = p.prev.y = p.home.y; p.pose.z = p.prev.z = p.home.z; Object.assign(p.pose.q, p.home.q);
+      p.pose.cx = undefined; p.moved = false; p.awake = false; p.dirty = true;
+    }
+    c.made = false; made--;
+  };
+  const ensure = (x, z, force = false) => {
+    if (!force && !far(x, z, lastX, lastZ, 12)) return;
+    lastX = x; lastZ = z;
+    let gone = false;
+    for (const c of chunks) {
+      const d = Math.hypot(c.x - x, c.z - z) - c.r;
+      if (c.made) { if (d > FAR) { unmake(c); gone = true; } continue; }
+      if (d > NEAR) continue;
+      c.made = true; made++; c.cols = [];
+      for (const ob of c.statics) { const col = makeStatic(ob); if (col) c.cols.push(col); }
+      statics += c.cols.length;
+      for (const i of c.props) makeProp(props[i]);
+    }
+    if (gone) { for (let i = live.length - 1; i >= 0; i--) if (!live[i].body) live.splice(i, 1); }
+  };
+  ensure(st.x, st.z, true);
 
   // ---- fixed step + interpolation ----------------------------------------------------------------
   let acc = 0, ms = 0, steps = 0;
@@ -123,6 +172,7 @@ export function createPhysics(RAPIER, o) {
     get scattered() { return scattered; },
     step(input) {
       if (input) ctrl.setInput(input);
+      ensure(ctrl.cur.x, ctrl.cur.z);
       syncTraffic();
       ctrl.preStep(STEP);
       world.step();
@@ -139,20 +189,26 @@ export function createPhysics(RAPIER, o) {
       if (n === 4) acc = 0;
       const a = api.alpha = acc / STEP;
       ctrl.interpolate(a);
-      for (const p of props) {
-        if (!p.dirty || p.pose.cx === undefined) continue;
+      for (const p of active) {
+        if (p.pose.cx === undefined) continue;
         p.pose.x = p.prev.x + (p.pose.cx - p.prev.x) * a; p.pose.y = p.prev.y + (p.pose.cy - p.prev.y) * a; p.pose.z = p.prev.z + (p.pose.cz - p.prev.z) * a;
       }
       const d = now() - t0;
       ms += (d - ms) * 0.05; api.ms = ms; if (d > api.msMax) api.msMax = d; api.stepsPerFrame = n;
       return n;
     },
-    /** Lap wrap: move the tuk-tuk by dz without touching its speed or attitude; put every prop back. */
-    wrap(dz) {
-      ctrl.shift(0, dz);
-      for (const p of props) if (p.moved || p.awake) resetProp(p);
+    /** Back to a spot (race again): the tuk-tuk at rest there, every prop back where it was, colliders made round it. */
+    reset(x, z, heading = 0) {
+      for (const p of live) if (p.moved || p.awake) resetProp(p);
+      movedList.length = 0;
+      ensure(x, z, true);
+      ctrl.teleport(x, z, heading);
+      syncTraffic();
+      acc = 0;
     },
-    resetProps() { for (const p of props) resetProp(p); },
+    resetProps() { for (const p of live) resetProp(p); },
+    ensure,
+    get chunksMade() { return made; }, get statics() { return statics; }, get liveProps() { return live.length; },
     dispose() {
       ctrl.dispose();
       world.free();

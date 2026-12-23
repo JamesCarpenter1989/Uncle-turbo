@@ -102,12 +102,13 @@ export class TukTukController {
   /**
    * @param RAPIER the initialised rapier module
    * @param world  RAPIER.World
-   * @param o      { x, z, limitX (half road width the recovery puts it back inside), roadHeading(x, z) -> rad }
+   * @param o      { x, z, roadHeading(x, z, heading) -> rad, recoverSpot(x, z, heading) -> { x, z, heading } }
    */
   constructor(RAPIER, world, o = {}) {
     this.R = RAPIER; this.world = world;
     this.T = TUNE;
-    this.limitX = o.limitX ?? 5.6;
+    // stage 2: where a rolled tuk-tuk is put back: (x, z, heading) -> { x, z, heading } (the nearest lane centre, facing along the road)
+    this.recoverSpot = o.recoverSpot ?? ((x, z) => ({ x, z, heading: this.roadHeading(x, z, this.heading) }));
     this.roadHeading = o.roadHeading ?? (() => 0); // stage 2: the track's direction at (x, z)
     this.active = false;   // false = parked (start screen)
     this.input = { steer: 0, gas: 0, brake: 0, drift: false, auto: true };
@@ -277,7 +278,7 @@ export class TukTukController {
     let ang = this.steer * lock;
     if (vF > T.alignSpeed && !drift && this.driftGrip > 0.9) {
       const k = clamp((vF - T.alignSpeed) / 3, 0, 1);
-      const dh = wrapPi(this.heading - this.roadHeading(this.cur.x, this.cur.z));
+      const dh = wrapPi(this.heading - this.roadHeading(this.cur.x, this.cur.z, this.heading));
       if (Math.abs(dh) < 1.6) {
         if (T.headingLimit > 0 && this.steer * dh > 0) { const e = Math.abs(dh) / T.headingLimit; ang *= 1 - k * clamp(e * e * e, 0, 1); }
         if (T.alignGain > 0) ang += k * (1 - Math.min(1, Math.abs(inp.steer) * 4)) * clamp(-dh * T.alignGain * 0.25, -lock * 0.7, lock * 0.7);
@@ -377,10 +378,9 @@ export class TukTukController {
 
   _startRecover() {
     const b = this.body, p = b.translation(), q = b.rotation(), R = this.R;
-    const road = this.roadHeading(p.x, p.z);
-    // face the way the street goes, back inside the kerbs
-    const lv = b.linvel(), x1 = clamp(p.x + lv.x * 0.3, -this.limitX, this.limitX); // (carries on sliding a little while it hops)
-    this._rec = { t: 0, x0: p.x, y0: p.y, z0: p.z, q0: { x: q.x, y: q.y, z: q.z, w: q.w }, x1, z1: p.z + lv.z * 0.3, q1: yawQuat(road) };
+    // back onto the nearest lane of the road it is on, facing the way the road goes (it carries on sliding a little while it hops)
+    const lv = b.linvel(), sp = this.recoverSpot(p.x + lv.x * 0.3, p.z + lv.z * 0.3, this.heading);
+    this._rec = { t: 0, x0: p.x, y0: p.y, z0: p.z, q0: { x: q.x, y: q.y, z: q.z, w: q.w }, x1: sp.x, z1: sp.z, q1: yawQuat(sp.heading) };
     this.recovering = 1; this.rollovers++; this.rolled = false; this.rolledTime = 0; this.stuckTime = 0;
     this.twoWheel.active = false;
     b.setBodyType(R.RigidBodyType.KinematicPositionBased, true);

@@ -207,7 +207,7 @@ const _m = new THREE.Matrix4(), _q = new THREE.Quaternion(), _e = new THREE.Eule
 const _p = new THREE.Vector3(), _s = new THREE.Vector3(), _c = new THREE.Color(), _n = new THREE.Vector3();
 const _a = new THREE.Vector3(), _b = new THREE.Vector3(), _z = new THREE.Vector3(0, 0, 1);
 // Fake "key light": faces pointing up and towards the chase camera (+Z) are brighter.
-const LIGHT = new THREE.Vector3(0.3, 0.75, 0.6).normalize();
+const LIGHT = new THREE.Vector3(0.3, 0.75, 0.6).normalize(), _l = new THREE.Vector3();
 
 /**
  * Options for a part stretched from point a to point b (local Z along a->b).
@@ -222,6 +222,29 @@ export function seg(a, b, thick, thickY = thick) {
     q: new THREE.Quaternion().setFromUnitVectors(_z, dir),
     s: [thick, thickY, len],
   };
+}
+
+// STAGE 2: everything is modelled in "street space" (x across the street, -z along it) and then placed on the curved
+// road by a frame: setFrame(matrix) makes every Batch.add() that follows land in that frame (null = world space).
+// The baked shading is worked out BEFORE the frame is applied, so a building is lit the same wherever it faces.
+let FRAME = null;
+export function setFrame(m) { FRAME = m; }
+
+/** Smaller vertices for the big static city meshes: normals as signed bytes, colours as half floats (44 -> 30 bytes a vertex). */
+function pack(g) {
+  const n = g.attributes.normal, c = g.attributes.color;
+  if (n) {
+    const a = new Int8Array(n.count * 4), src = n.array;
+    for (let i = 0, j = 0; i < n.count; i++, j += 3) { a[i * 4] = Math.round(src[j] * 127); a[i * 4 + 1] = Math.round(src[j + 1] * 127); a[i * 4 + 2] = Math.round(src[j + 2] * 127); }
+    g.setAttribute('normal', new THREE.BufferAttribute(a, 4, true));
+  }
+  if (c) {
+    const a = new Uint16Array(c.array.length), src = c.array, h = THREE.DataUtils.toHalfFloat;
+    for (let i = 0; i < a.length; i++) a[i] = h(Math.min(src[i], 60000));
+    const attr = new THREE.BufferAttribute(a, 3); attr.isFloat16BufferAttribute = true; attr.gpuType = THREE.HalfFloatType;
+    g.setAttribute('color', attr);
+  }
+  if (g.index && g.attributes.position.count < 65536) g.setIndex(new THREE.BufferAttribute(new Uint16Array(g.index.array), 1));
 }
 
 export class Batch {
@@ -274,7 +297,11 @@ export class Batch {
     _p.fromArray(o.p || [0, 0, 0]);
     if (o.q) _q.copy(o.q); else { const r = o.r || [0, 0, 0]; _q.setFromEuler(_e.set(r[0], r[1], r[2])); }
     if (typeof o.s === 'number') _s.setScalar(o.s); else _s.fromArray(o.s || [1, 1, 1]);
-    g.applyMatrix4(_m.compose(_p, _q, _s));
+    _m.compose(_p, _q, _s);
+    // one pass: straight into the frame (stage 2). The baked light is turned into the frame instead of the normals out of it.
+    const framed = FRAME && !o.proj;
+    if (framed) { _m.premultiply(FRAME); _l.copy(LIGHT).transformDirection(FRAME); } else _l.copy(LIGHT);
+    g.applyMatrix4(_m);
 
     const n = g.attributes.position.count;
     const col = new Float32Array(n * 3);
@@ -283,7 +310,7 @@ export class Batch {
     for (let i = 0; i < n; i++) {
       let f = bright;
       if (colorAt) _c.set(colorAt[i] ?? o.color ?? 0xffffff);
-      if (shade) { _n.fromBufferAttribute(nor, i).normalize(); f *= 1 - shade + shade * (0.5 + 0.5 * _n.dot(LIGHT)); }
+      if (shade) { _n.fromBufferAttribute(nor, i).normalize(); f *= 1 - shade + shade * (0.5 + 0.5 * _n.dot(_l)); }
       col[i * 3] = _c.r * f; col[i * 3 + 1] = _c.g * f; col[i * 3 + 2] = _c.b * f;
     }
     g.setAttribute('color', new THREE.BufferAttribute(col, 3));
@@ -318,12 +345,36 @@ export class Batch {
       for (let i = 0; i < n; i++) b2.set(rg, i * 4);
       g.setAttribute('rig', new THREE.BufferAttribute(b2, 4));
     }
-    g.computeBoundingBox();
-    // (a fresh object: clone() shares userData with the unit primitive, so every box used to land in the slice of the
-    // LAST box added anywhere, which hid box-shaped street props and stopped the buildings' boxes being culled)
-    g.userData = { cz: (g.boundingBox.min.z + g.boundingBox.max.z) / 2 };
+    if (FRAME && !framed) g.applyMatrix4(FRAME);
+    g.userData = {}; // (a fresh object: clone() shares userData with the unit primitive)
     this.geoms.push(g);
     return this;
+  }
+
+  /** A flat quad through four world-space corners [x, y, z] (a, b, c, d anticlockwise seen from its front). Ignores the frame. */
+  quad(a, b, c, d, o = {}) {
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.Float32BufferAttribute([...a, ...b, ...c, ...d], 3));
+    g.setAttribute('uv', new THREE.Float32BufferAttribute(o.uvs || [0, 0, 1, 0, 1, 1, 0, 1], 2));
+    g.setIndex([0, 1, 2, 0, 2, 3]);
+    g.computeVertexNormals();
+    const f = FRAME; FRAME = null;
+    this.add(g, o);
+    FRAME = f;
+    return this;
+  }
+
+  /** Merge what has been added so far into one mesh (with a bounding sphere, for culling) and start again. */
+  flush(material, name = '') {
+    if (!this.geoms.length) return null;
+    const merged = mergeGeometries(this.geoms, false);
+    this.geoms.forEach((g) => g.dispose());
+    this.geoms = [];
+    merged.computeBoundingSphere();
+    pack(merged);
+    const mesh = new THREE.Mesh(merged, material);
+    mesh.name = name; mesh.matrixAutoUpdate = false;
+    return mesh;
   }
 
   get empty() { return this.geoms.length === 0; }
@@ -331,28 +382,6 @@ export class Batch {
   /** Merge into one BufferGeometry (for shared / instanced geometry). */
   merge() { return mergeGeometries(this.geoms, false); }
   geometry() { const g = this.merge(); this.geoms.forEach((x) => x.dispose()); this.geoms = []; return g; }
-
-  /**
-   * Merge into one mesh per `size`-metre slice of the street (along Z), so the
-   * slices behind the camera are frustum-culled instead of being transformed
-   * every frame. Returns an array of meshes.
-   */
-  buildChunks(material, name = '', size = 64) {
-    const groups = new Map();
-    for (const g of this.geoms) { const k = Math.floor(g.userData.cz / size); if (!groups.has(k)) groups.set(k, []); groups.get(k).push(g); }
-    const out = [];
-    for (const [k, list] of [...groups].sort((a, b) => b[0] - a[0])) {
-      const merged = mergeGeometries(list, false);
-      merged.computeBoundingSphere();
-      const mesh = new THREE.Mesh(merged, material);
-      mesh.name = `${name}${k}`;
-      mesh.userData.k = k; // slice index: covers z in [k*size, (k+1)*size]
-      out.push(mesh);
-    }
-    this.geoms.forEach((g) => g.dispose());
-    this.geoms = [];
-    return out;
-  }
 
   /** Merge everything into one mesh (one draw call). Returns null if empty. */
   build(material, name = '') {

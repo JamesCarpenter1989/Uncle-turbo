@@ -599,6 +599,25 @@ function buildSignAtlas(maxAniso) {
     c.globalCompositeOperation = 'source-over';
     D.arrow = uvRect(S, S, x, y, w, h);
   }
+  // ---- stage 2: banners and street signs for the full route --------------------------
+  { // finish banner: chequered ends, เส้นชัย · FINISH
+    const x = 518, y = 1774, w = 636, h = 146;
+    c.fillStyle = '#0a0620'; c.fillRect(x, y, w, h);
+    for (let i = 0; i < 4; i++) for (let j = 0; j < 6; j++) { c.fillStyle = (i + j) % 2 ? '#f4f4f0' : '#111'; c.fillRect(x + i * 24, y + j * 24.4, 24, 24.4); c.fillRect(x + w - 96 + i * 24, y + j * 24.4, 24, 24.4); }
+    fit(c, 'เส้นชัย · FINISH', w - 250, 84); neonText(c, 'เส้นชัย · FINISH', x + w / 2, y + h / 2 + 4, GOLD, 14, 0.5);
+    D.finish = uvRect(S, S, x, y, w, h);
+  }
+  const strip = (key, x, w, bg, txt, col, core = 0.45) => {
+    const y = 1930, h = 114;
+    c.fillStyle = bg; c.fillRect(x, y, w, h);
+    c.strokeStyle = col; c.lineWidth = 5; c.strokeRect(x + 6, y + 6, w - 12, h - 12);
+    fit(c, txt, w - 44, 64); neonText(c, txt, x + w / 2, y + h / 2 + 3, col, 12, core);
+    D[key] = uvRect(S, S, x, y, w, h);
+  };
+  strip('hotel', 0, 400, '#12051a', 'HOTEL · โรงแรม', PINK);
+  strip('texas', 404, 520, '#04142c', 'ซอยเท็กซัส · SOI TEXAS', PINK);
+  strip('closed', 928, 300, '#f6cf1a', 'ปิดถนน', '#b00d16', 0.0);
+  strip('wat', 1232, 400, '#7c0a10', 'วัดไตรมิตร', GOLD, 0.6);
   return { texture: toTex(cv, { aniso: Math.min(4, maxAniso) }), signs, decals: D };
 }
 

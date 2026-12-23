@@ -6,7 +6,6 @@
 // All models face -Z (same way as the player: Yaowarat is one-way).
 import * as THREE from 'three';
 import { Batch, G, MAT, rbox, tube, lathe, loft, rng } from './kit.js';
-import { STREET } from './city.js';
 import { buildTukTuk, spinWheels } from './tuktuk.js';
 import { wheelGeo } from './parts.js';
 import { addPerson } from './human.js';
@@ -323,86 +322,117 @@ function motorbikeTaxi(tex) {
 }
 
 // ---------------------------------------------------------------------------
-export function buildTraffic(scene, tex, M) {
-  const L = STREET.lanes, V = tex.veh.rects;
+/**
+ * STAGE 2: traffic lives on the track (track.js). Every vehicle has a path, a distance along it (s) and an offset from
+ * the centre line (lat); its position and yaw come from the spline. Movers drive the main road's lanes and go round
+ * again from the start when they reach the end; the rest are parked along the kerbs. Vehicles far from the camera are
+ * hidden (and their wheels are not drawn). Smart behaviour (lane changes, horns) is stage 3.
+ */
+export function buildTraffic(scene, tex, M, track) {
+  const main = track.main, L = main.lanes, V = tex.veh.rects;
   const list = [];
   const R0 = 0.315, W0 = 0.2; // the shared wheel is modelled at taxi size and scaled per instance
-  const wheelMesh = new THREE.InstancedMesh(wheelGeo(V, R0, W0, { slots: 5 }), M.veh, 48);
-  wheelMesh.name = 'trafficWheels'; wheelMesh.frustumCulled = false;
-  wheelMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
-  scene.add(wheelMesh);
   const slots = [];
+  const _o = {};
 
-  const put = (m, x, z, speed) => {
+  const setPose = (v) => {
+    const p = v.path, o = p.at(v.s, _o), [x, z] = p.w(v.lat, v.s);
+    v.x = x; v.z = z; v.yaw = -(o.h + (v.rev ? Math.PI : 0)); // three.js rotation about Y
+    v.group.position.set(x, 0, z); v.group.rotation.y = v.yaw;
+  };
+  /** m = model, path + s + lat = where, speed = cruise (0 = parked), rev = parked facing the other way. */
+  const put = (m, path, s, lat, speed = 0, rev = false) => {
     const group = new THREE.Group(); group.name = m.name;
     const body = new THREE.Mesh(m.geometry, M.veh); body.name = 'body';
     const glow = new THREE.Mesh(m.glow, M.glow); glow.name = 'glow'; glow.renderOrder = 3;
     group.add(body, glow);
     if (m.glass) { const glass = new THREE.Mesh(m.glass, M.vehGlass); glass.name = 'glass'; glass.renderOrder = 1; group.add(glass); }
-    group.position.set(x, 0, z); scene.add(group);
-    m.geometry.computeBoundingBox();
+    scene.add(group);
+    if (!m.geometry.boundingBox) m.geometry.computeBoundingBox();
     const bb = m.geometry.boundingBox;
     // cruise = the speed it wants to do; speed = what it is doing now; box = its size for physics.js
-    const v = { group, speed, cruise: speed, odo: 0, box: { min: bb.min.toArray(), max: bb.max.toArray() } };
+    const v = { group, path, s, lat, rev, speed, cruise: speed, odo: 0, x: 0, z: 0, yaw: 0, home: { s, lat }, box: { min: bb.min.toArray(), max: bb.max.toArray() }, wheels: m.wheels };
     for (const w of m.wheels) slots.push({ v, ...w });
+    setPose(v);
     list.push(v);
-    return group;
+    return v;
   };
   const pink = sedanTaxi(tex, { body: 0xff3fa4, top: 0xff3fa4, name: 'pinkTaxi' });
   const green = sedanTaxi(tex, { body: 0x1e9a48, top: 0xf2c81a, name: 'greenYellowTaxi' });
-  const bike = motorbikeTaxi(tex);
-  // parked at the kerb
-  put(pink, 5.35, -24, 0);
-  put(cityBus(tex), -5.35, -58, 0);
-  put(songthaew(tex), -5.4, -116, 0);
-  put(pink, 5.4, -150, 0);
-  // moving (slower than the player, so you overtake them)
-  put(green, L[2] + 0.2, -46, 8);
-  put(green, L[1] - 0.3, -148, 11.5);
-  put(bike, 3.7, -78, 10);
-  put(bike, 0.1, -182, 12.5);
+  const bike = motorbikeTaxi(tex), bus = cityBus(tex), song = songthaew(tex);
+  const S0 = track.sStart, R = rng(2024);
+  // parked at the kerb, all along the route (never across a junction mouth)
+  const parked = [pink, bus, song, pink, green, song, pink, bus, green, pink, song, green, bus, pink];
+  for (let i = 0, s = S0 + 62; i < parked.length && s < track.sFinish - 30; i++, s += 78 + R() * 40) {
+    const side = i % 2 ? -1 : 1;
+    let ss = s;
+    for (let k = 0; k < 8 && (track.inCorridor(...main.w(side * 8, ss - 7), { except: main, margin: 3 }) || track.inCorridor(...main.w(side * 8, ss + 7), { except: main, margin: 3 })); k++) ss += 9;
+    put(parked[i], main, ss, side * 5.38);
+  }
+  // a couple parked just inside the crossing roads
+  track.cross.forEach((c, i) => { if (c.sMain !== undefined) { const far = c.capEnd ? c.len - 26 : 24; put(i % 2 ? green : pink, c, far, (i % 2 ? -1 : 1) * (c.halfRoad - 1.15), 0, i % 2 === 1); } });
+  // moving (slower than the player, so you overtake them): spread along the main road, lanes mixed
+  const movers = [[green, 8], [bike, 10], [green, 11.5], [bike, 12.5], [pink, 9], [song, 8.5], [bike, 11], [green, 10.5], [pink, 12], [bike, 9.5], [bus, 7.5], [green, 11], [bike, 12], [pink, 10]];
+  movers.forEach(([m, sp], i) => { // (the kerb lanes are left to the parked cars and the stalls)
+    const s = S0 + 96 + i * ((track.sFinish - S0 - 120) / movers.length) + R() * 20;
+    put(m, main, s, m === bike ? [0.1, 3.6, -3.5, 0.3][i % 4] : (i % 2 ? L[1] - 0.2 : L[2] + 0.2) + (R() - 0.5) * 0.3, sp);
+  });
   const rival = buildTukTuk(M, tex, {
     body: 0x16a04a, roof: 0x0f7a38, seat: 0x26262c, led: 0x3dff8a, under: 0x3dff8a, trim: 0xffe14a,
     banner: 'rivalBanner', plate: 'plateTaxi', stripes: 'rivalStripes', lettering: 'rivalLettering', driver: 0xe8c020,
   });
-  rival.position.set(L[1] - 0.3, 0, -20); scene.add(rival);
-  list.push({ group: rival, speed: 11.5, cruise: 11.5, odo: 0, tuk: true, box: { min: [-0.72, 0, -1.65], max: [0.72, 2.05, 1.6] } });
+  scene.add(rival);
+  { const v = { group: rival, path: main, s: S0 + 44, lat: L[1] - 0.3, rev: false, speed: 11.5, cruise: 11.5, odo: 0, x: 0, z: 0, yaw: 0, home: { s: S0 + 44, lat: L[1] - 0.3 }, tuk: true, wheels: [], box: { min: [-0.72, 0, -1.65], max: [0.72, 2.05, 1.6] } }; setPose(v); list.push(v); }
 
-  wheelMesh.count = slots.length;
-  const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), e = new THREE.Euler(), p = new THREE.Vector3(), sc = new THREE.Vector3();
+  const wheelMesh = new THREE.InstancedMesh(wheelGeo(V, R0, W0, { slots: 5 }), M.veh, slots.length);
+  wheelMesh.name = 'trafficWheels'; wheelMesh.frustumCulled = false;
+  wheelMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+  scene.add(wheelMesh);
+  const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), qy = new THREE.Quaternion(), e = new THREE.Euler(), p = new THREE.Vector3(), sc = new THREE.Vector3(), up = new THREE.Vector3(0, 1, 0);
+  /** Wheels of the vehicles that are being drawn (the rest are left out of the instance list). */
   const place = () => {
-    slots.forEach((w, i) => {
-      const g = w.v.group.position, k = w.r / R0;
-      q.setFromEuler(e.set(-w.v.odo / w.r, 0, 0));
-      m4.compose(p.set(g.x + w.x, w.r, g.z + w.z), q, sc.set(w.w, k, k));
-      wheelMesh.setMatrixAt(i, m4);
-    });
+    let n = 0;
+    for (const w of slots) {
+      const v = w.v; if (!v.group.visible) continue;
+      const k = w.r / R0, c = Math.cos(v.yaw), sn = Math.sin(v.yaw);
+      q.setFromEuler(e.set(-v.odo / w.r, 0, 0)).premultiply(qy.setFromAxisAngle(up, v.yaw));
+      m4.compose(p.set(v.x + w.x * c + w.z * sn, w.r, v.z - w.x * sn + w.z * c), q, sc.set(w.w, k, k));
+      wheelMesh.setMatrixAt(n++, m4);
+    }
+    wheelMesh.count = n;
     wheelMesh.instanceMatrix.needsUpdate = true;
   };
   place();
 
   return {
     list, wheelMesh,
+    /** Everything back where it started (race again). */
+    reset() { for (const v of list) { v.s = v.home.s; v.lat = v.home.lat; v.speed = v.cruise; v.odo = 0; setPose(v); } place(); },
     /**
-     * Stage-0 traffic "AI": roll forward, wrap from beyond the gate to behind the start.
-     * Stage 1 adds one manner: brake for the tuk-tuk if it is in the way just ahead (`player` = { x, z, speed along
-     * the street in m/s }), so traffic shoves it but does not bulldoze it the length of the street. Stage 3 replaces this.
+     * Stage-0 traffic "AI": roll forward along the lane; round again from the start at the end of the road.
+     * Stage 1 manner: brake for the tuk-tuk if it is in the way just ahead (`player` = { s, lat on the main road, or
+     * s = null when it is somewhere else; speed along the road in m/s }), so traffic shoves it but does not bulldoze it.
+     * `cam` = { x, z }: vehicles more than `range` m from it are not drawn. Stage 3 replaces all of this.
      */
-    update(dt, player) {
+    update(dt, player, cam, range = 230) {
+      const end = main.len - 34;
       for (const v of list) {
-        if (!v.cruise) continue;
-        let want = v.cruise;
-        if (player) {
-          const gap = (v.group.position.z + v.box.min[2]) - (player.z + 1.6); // road between its nose and the tuk-tuk's tail
-          const side = Math.abs(player.x - v.group.position.x) - (v.box.max[0] - v.box.min[0]) / 2 - 0.75;
-          if (side < 0.25 && gap > -3.5 && gap < 3 + v.speed * 0.9) want = Math.min(want, Math.max(0, Math.max(0, player.speed) + (gap - 1.5) * 1.2));
+        if (v.cruise) {
+          let want = v.cruise;
+          if (player && player.s !== null) {
+            const gap = (player.s - 1.6) - (v.s - v.box.min[2]); // road between its nose and the tuk-tuk's tail
+            const side = Math.abs(player.lat - v.lat) - (v.box.max[0] - v.box.min[0]) / 2 - 0.75;
+            if (side < 0.25 && gap > -3.5 && gap < 3 + v.speed * 0.9) want = Math.min(want, Math.max(0, Math.max(0, player.speed) + (gap - 1.5) * 1.2));
+          }
+          v.speed += Math.max(-9 * dt, Math.min(3 * dt, want - v.speed));
+          if (v.speed > 0) {
+            v.s += v.speed * dt; v.odo += v.speed * dt;
+            if (v.s > end) v.s = 4;
+            setPose(v);
+            if (v.tuk) spinWheels(v.group, v.odo);
+          } else v.speed = 0;
         }
-        v.speed += Math.max(-9 * dt, Math.min(3 * dt, want - v.speed));
-        if (v.speed <= 0) { v.speed = 0; continue; }
-        v.group.position.z -= v.speed * dt;
-        v.odo += v.speed * dt;
-        if (v.group.position.z < -232) v.group.position.z += 256;
-        if (v.tuk) spinWheels(v.group, v.odo);
+        if (cam) v.group.visible = (v.x - cam.x) ** 2 + (v.z - cam.z) ** 2 < range * range;
       }
       place();
     },

@@ -5,11 +5,29 @@ Built with Three.js + Rapier, played in the browser (phone landscape + gamepad),
 
 ## Status
 
-**Stage 1 · tuk-tuk physics** — 200 m of Yaowarat Road at night, and the tuk-tuk is now a real three-wheeler
+**Stage 2 · the full Yaowarat road** — a point-to-point race of ~1.37 km from the Chinatown Gate on Odeon Circle
+(Wat Traimit's gold-topped mondop beside it) west along Yaowarat's dragon curves to the finish banner near Saphan Han.
+
+- **Route** (`src/track.js`): the main road is a spline (one-way, four lanes) through the roundabout, past Soi Texas,
+  Plaeng Nam, Mangkon and Ratchawong (crossing roads you can turn into; they are closed off after a block).
+  **Phadung Dao / Soi Texas** is the shortcut: a narrow seafood lane full of carts, folding tables and plastic stools
+  that cuts straight across Yaowarat's long left-hand belly (~40 m shorter, tighter, slower, messier).
+- **RACE**: 3-2-1-ไป! countdown, a clock, invisible checkpoints (either route counts), the time and your best at the
+  finish, RACE AGAIN puts everything back at the start. **FREE DRIVE**: no clock, go anywhere. `R` restarts, `MENU`
+  goes back to the choice.
+- **City**: built along the splines in ~80 m chunks behind a loading bar: a gold-shop stretch, a seafood stretch,
+  shrines, modern blocks and a hotel tower, an old market stretch. Chunks are culled by frustum + distance, far ones
+  drop their small detail; people, stall carts, shop furniture and utility poles are instanced (`src/instances.js`).
+- **Physics**: colliders (kerbs, pavements, shop fronts, poles, carts, props) are generated per chunk from the spline and
+  only exist near the tuk-tuk. Steering assists, rollover recovery (back onto the nearest lane, facing along the road)
+  and the camera all work from the road's direction where you are. Traffic follows the lanes of the spline.
+- **Road**: less shiny than stage 1 (`ROAD` in `src/road.js`: reflection strength, wetness, roughness).
+
+Stage 1 driving, unchanged: the tuk-tuk is a real three-wheeler
 (Rapier ray-cast vehicle: one steered front wheel, two driven rear wheels, high centre of gravity, soft springs).
 
 - **Steer**: hold the left / right half of the screen, arrows / A-D, or the left stick. A tap is a lane change;
-  the steering self-centres along the street.
+  the steering self-centres along the road.
 - **GAS / BRAKE / DRIFT** buttons (W-Up / S-Down / Space, RT / LT / A on a gamepad). `AUTO GAS` (top-right, on by
   default) cruises at ~49 km/h by itself; GAS takes it to ~70. BRAKE stops, then reverses.
 - **Two-wheel lift**: hold a hard turn at speed and the inside rear wheel comes up. Keep steering into it to hold
@@ -18,6 +36,9 @@ Built with Three.js + Rapier, played in the browser (phone landscape + gamepad),
 - **Rollover**: flick it or corner flat out with GAS held and it goes over; after 1.5 s it hops back onto its wheels.
 - Kerbs can be mounted, poles / carts / shop fronts are solid, traffic shoves you, stools, tables and bins scatter,
   pedestrians jump out of the way.
+
+Debug: `window.__UT` (`track`, `loc` = where the tuk-tuk is on the route, `game`, `city.chunks`, `phys`, `TUNE`,
+`bootMs`, `manual` + `advance(dt, input, draw)` to step it by hand, `cam` for a fixed camera in road space).
 
 Tuning: `TUNE` at the top of `src/controller.js` (CoG height, grip, drift, lift, steering assists). It is live:
 `__UT.TUNE.cogHeight = 0.9` in the console takes effect at once. Physics runs at a fixed 60 Hz with

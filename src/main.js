@@ -8,7 +8,11 @@
 //   tuktuk.js     tuk-tuk MODEL (player + rival)        <- keep for stage 1
 //   controller.js arcade kinematic controller           <- replace with Rapier in stage 1
 //   vehicles.js   taxis, bus, songthaew, motorbike (lofted bodies, instanced wheels)
-//   parts.js      wheels + rounded people shared by vehicles and the street
+//   parts.js      wheels shared by every vehicle
+//   human.js      people: sculpted head, textured pedestrians / passengers (walk rig in materials.js)
+//   somchai.js    the hero driver, on his own atlas
+//   chartex.js    character atlas (Somchai) + the people tiles
+//   shoptex.js    shop atlas: interiors, shutters, furniture materials
 //   vehtex.js     vehicle atlas: albedo + detail (normal / roughness) map
 //   probe.js      environment probes of the real street (fixed + live on Ultra)
 //   road.js       wet road: planar reflection (High/Ultra) or plain (Low)
@@ -158,7 +162,9 @@ async function boot() {
 
   function frame(now) {
     requestAnimationFrame(frame);
-    const dt = Math.min(0.05, (now - last) / 1000);
+    // (clamped at 0: the first frame after the long boot can carry a timestamp from BEFORE `last`, and a negative
+    // step used to drive the probe cross-fade far out of range: blown-out reflections for the first second or two)
+    const dt = Math.max(0, Math.min(0.05, (now - last) / 1000));
     last = now;
     if (document.hidden || portrait.matches) return; // paused behind the rotate overlay
 

@@ -13,10 +13,12 @@
 //
 //   halo    additive lamp halos (inside `body`, so they stay glued to the lamps when it leans)
 //
-// Draw calls: body 1, steering 1, windscreen glass 1, wheels 3, road glow 1, lamp halos 1 = 8.
+// Draw calls: body 1, steering 1, windscreen glass 1, wheels 3, road glow 1, lamp halos 1 (+ the driver 1) = 9.
 import * as THREE from 'three';
-import { Batch, G, MAT, rbox, tube, lathe, loft } from './kit.js';
+import { Batch, G, MAT, rbox, tube, lathe, loft, rng } from './kit.js';
+import { addPerson } from './human.js';
 import { wheelGeo } from './parts.js';
+import { buildSomchai } from './somchai.js';
 
 const HP = Math.PI / 2;
 const ROUND = [HP, 0, 0];   // cylinder axis along Z (lamps)
@@ -234,8 +236,7 @@ export function buildTukTuk(M, tex, options = {}) {
   s.add(G.dome, { p: [-0.14, 1.25, 0.17], s: 0.034, color: CH, m: MAT.chrome }); // bell
 
   // ---- driver -------------------------------------------------------------------
-  if (c.driver === 'somchai') addSomchai(b, V);
-  else addDriver(b, V, c.driver);
+  if (c.driver !== 'somchai') addDriver(b, V, c.driver); // Somchai is his own mesh on the character atlas (somchai.js)
 
   // ---- fake lights on the road: underglow, tail-light smear, headlight pool ------
   const flat = [-HP, 0, 0];
@@ -265,6 +266,7 @@ export function buildTukTuk(M, tex, options = {}) {
   const hm = halo.build(M.glow, 'halo');
   hm.renderOrder = 3;
   body.add(hm);
+  if (c.driver === 'somchai') body.add(buildSomchai(M, tex));
   body.add(steer);
   group.add(body);
 
@@ -294,75 +296,9 @@ export function spinWheels(group, distance) {
   wheels.rearL.rotation.x = wheels.rearR.rotation.x = -distance / wheelRadius.rear;
 }
 
-// ---------------------------------------------------------------------------
-// Somchai, seen from behind: big uncle, shaved head, shades, white vest,
-// gold chain, tattooed arms and shoulders, hands on the bars.
-// ---------------------------------------------------------------------------
-function addSomchai(b, V) {
-  const SKIN = 0xb97a50, VEST = 0xf6f6f2, SHORTS = 0x20222c;
-  const skin = { color: SKIN, m: MAT.skin }, vest = { color: VEST, m: MAT.cloth };
-  // shorts, thighs, calves, flip-flops
-  b.add(rbox(0.52, 0.24, 0.42, 0.1, 3), { p: [0, 0.78, -0.4], color: SHORTS, m: MAT.cloth });
-  for (const s of [-1, 1]) {
-    b.limb([s * 0.15, 0.78, -0.46], [s * 0.23, 0.76, -0.84], 0.105, 0.085, { color: SHORTS, m: MAT.cloth });
-    b.limb([s * 0.23, 0.74, -0.86], [s * 0.22, 0.45, -0.93], 0.075, 0.055, skin);
-    b.add(rbox(0.11, 0.03, 0.26, 0.012, 1), { p: [s * 0.22, 0.41, -0.97], color: 0x1050a0, m: MAT.rubber });
-    b.limb([s * 0.22, 0.44, -0.95], [s * 0.22, 0.43, -1.06], 0.045, 0.04, skin);
-  }
-  // belly + chest in the vest; bare upper back and shoulders above the scoop
-  b.add(G.sph24, { p: [0, 0.98, -0.44], s: [0.31, 0.27, 0.27], color: VEST, m: MAT.cloth });
-  b.add(rbox(0.56, 0.4, 0.33, 0.14, 4), { p: [0, 1.17, -0.42], r: [-0.08, 0, 0], ...vest });
-  b.add(rbox(0.6, 0.27, 0.3, 0.125, 4), { p: [0, 1.36, -0.435], r: [-0.1, 0, 0], ...skin });
-  // tattooed back panel (a shell just proud of the skin) + vest straps over it
-  b.add(new THREE.SphereGeometry(1, 12, 8, HP - 0.9, 1.8, HP - 0.62, 1.1), { p: [0, 1.36, -0.44], s: [0.3, 0.2, 0.172], uv: V.backTat, color: 0xffffff, m: MAT.skin });
-  for (const s of [-1, 1]) {
-    b.add(tube([[s * 0.15, 1.24, -0.27], [s * 0.165, 1.4, -0.3], [s * 0.17, 1.5, -0.44], [s * 0.16, 1.38, -0.58]], 0.03, 6), { ...vest });
-  }
-  // neck with a roll, gold chain
-  b.limb([0, 1.46, -0.45], [0, 1.58, -0.47], 0.1, 0.092, skin);
-  b.add(G.sph, { p: [0, 1.535, -0.385], s: [0.1, 0.025, 0.05], color: 0xa86c46, m: MAT.skin });
-  b.add(G.ring, { p: [0, 1.5, -0.47], r: [HP + 0.32, 0, 0], s: [0.125, 0.14, 0.16], color: 0xffc830, m: MAT.gold });
-  // shaved head: skin with a sheen, stubble shadow, ears
-  b.add(G.sph24, { p: [0, 1.71, -0.49], s: [0.158, 0.178, 0.172], color: SKIN, m: [0.34, 0, 0] });
-  b.add(G.dome, { p: [0, 1.722, -0.485], r: [0.18, 0, 0], s: [0.161, 0.172, 0.175], color: 0x8e6044, m: [0.4, 0, 0] });
-  for (const s of [-1, 1]) {
-    b.add(G.sph, { p: [s * 0.158, 1.7, -0.48], s: [0.022, 0.045, 0.03], color: 0xa86c46, m: MAT.skin });
-    // sunglasses: arm over the ear + wrap-round lens
-    b.limb([s * 0.164, 1.735, -0.47], [s * 0.15, 1.74, -0.61], 0.011, 0.011, { color: 0x08080a, m: MAT.plastic });
-    b.add(G.sph, { p: [s * 0.075, 1.735, -0.635], s: [0.072, 0.042, 0.03], color: 0x101420, m: MAT.glass });
-  }
-  b.limb([-0.03, 1.74, -0.655], [0.03, 1.74, -0.655], 0.01, 0.01, { color: 0x08080a, m: MAT.plastic });
-  b.add(G.sph, { p: [0, 1.69, -0.655], s: [0.03, 0.04, 0.035], ...skin });                       // nose
-  b.limb([-0.06, 1.645, -0.64], [0.06, 1.645, -0.64], 0.018, 0.018, { color: 0x1c1410, m: MAT.cloth }); // moustache
-  // arms out to the grips, tattoo sleeves
-  const SL = V.sleeve, vm = (SL[1] + SL[3]) / 2;
-  for (const s of [-1, 1]) {
-    const sh = [s * 0.34, 1.4, -0.44], el = [s * 0.46, 1.12, -0.66], hand = [s * 0.38, 1.2, -0.9];
-    b.add(G.sph24, { p: sh, s: [0.118, 0.115, 0.12], uv: [SL[0], SL[3], SL[2], vm], color: 0xffffff, m: MAT.skin });
-    b.limb(sh, el, 0.1, 0.08, { uv: [SL[0], SL[3], SL[2], vm], color: 0xffffff, m: MAT.skin, segs: 14 });
-    b.limb(el, hand, 0.078, 0.056, { uv: [SL[0], vm, SL[2], SL[1]], color: 0xffffff, m: MAT.skin, segs: 14 });
-    b.add(G.sph, { p: [s * 0.37, 1.2, -0.915], s: [0.062, 0.05, 0.055], ...skin }); // fist on the grip
-    b.add(G.ring, { p: [s * 0.385, 1.195, -0.87], r: [0.3, 0, 0], s: [0.058, 0.058, 0.06], color: 0xffc830, m: MAT.gold }); // bracelet
-  }
-}
-
-/** Generic rival driver: shirt colour + cap. */
+/** Generic rival driver: a seated person from the people tiles, in a cap, hands on the bars. */
 function addDriver(b, V, shirt = 0xe8c020) {
-  const SKIN = 0xa8744e, skin = { color: SKIN, m: MAT.skin }, sh = { color: shirt, m: MAT.cloth };
-  b.add(rbox(0.46, 0.22, 0.4, 0.09, 2), { p: [0, 0.77, -0.4], color: 0x181a22, m: MAT.cloth });
-  for (const s of [-1, 1]) {
-    b.limb([s * 0.13, 0.77, -0.46], [s * 0.2, 0.75, -0.84], 0.09, 0.075, { color: 0x181a22, m: MAT.cloth });
-    b.limb([s * 0.2, 0.73, -0.86], [s * 0.2, 0.45, -0.93], 0.065, 0.05, { color: 0x181a22, m: MAT.cloth });
-  }
-  b.add(rbox(0.46, 0.6, 0.27, 0.11, 3), { p: [0, 1.14, -0.42], r: [-0.08, 0, 0], ...sh });
-  b.limb([0, 1.44, -0.45], [0, 1.54, -0.46], 0.065, 0.06, skin);
-  b.add(G.sph24, { p: [0, 1.65, -0.47], s: [0.13, 0.15, 0.14], ...skin });
-  b.add(G.dome, { p: [0, 1.68, -0.47], s: [0.138, 0.12, 0.148], color: 0x101010, m: MAT.cloth });
-  b.add(rbox(0.2, 0.02, 0.14, 0.008, 1), { p: [0, 1.69, -0.62], color: 0x101010, m: MAT.cloth });
-  for (const s of [-1, 1]) {
-    const s0 = [s * 0.28, 1.36, -0.44], el = [s * 0.42, 1.1, -0.66], hand = [s * 0.38, 1.2, -0.9];
-    b.limb(s0, el, 0.085, 0.07, sh);
-    b.limb(el, hand, 0.062, 0.05, skin);
-    b.add(G.sph, { p: hand, s: 0.055, ...skin });
-  }
+  b.T = V.people;
+  const R = rng(77), k = 1.0, y0 = 0.215;
+  addPerson(b, 0, -0.42, 0, R, { sit: true, y: y0, k, female: false, build: 1.05, top: 'polo', shirt, legs: 'long', pants: 0x20222c, hat: 'cap', hatColor: 0x16161a, pose: 'bars', bars: [0.37, (1.2 - y0) / k, -0.49 / k], m: [0.85, 0, 0.03], dim: 1 });
 }

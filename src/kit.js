@@ -122,6 +122,77 @@ export function loft(st, ring = 20, caps = true) {
   return g;
 }
 
+/**
+ * Skin over rings placed anywhere in space (torsos, arms, legs, necks): the organic counterpart of loft().
+ * rings: [{ c:[x,y,z], rx, rz, rzF?, n?, v? }]  rx = half width, rz = half depth towards `back`,
+ *        rzF = half depth on the far side (bellies, chests), n = squareness (2 = ellipse), v = texture v (default: 0..1 along the path).
+ * back:  the direction the middle of the texture (u = 0.5) faces. Text painted on the texture reads the right
+ *        way round when you look at that side with increasing v pointing up.
+ * caps:  close the ends with a small dome.
+ */
+export function ringLoft(rings, ring = 16, back = [0, 0, 1], caps = true) {
+  const S = rings.length, pos = [], uv = [], idx = [];
+  const C = rings.map((r) => new THREE.Vector3().fromArray(r.c));
+  const B = new THREE.Vector3().fromArray(back), T = new THREE.Vector3(), F = new THREE.Vector3(), Rv = new THREE.Vector3(), P = new THREE.Vector3();
+  const vs = rings.map((r, i) => r.v ?? i / (S - 1));
+  const up = vs[S - 1] >= vs[0] ? 1 : -1;
+  for (let i = 0; i < S; i++) {
+    T.copy(C[Math.min(S - 1, i + 1)]).sub(C[Math.max(0, i - 1)]).normalize();
+    F.copy(B).addScaledVector(T, -B.dot(T));
+    if (F.lengthSq() < 0.03) { F.set(0, 1, 0).addScaledVector(T, -T.y); if (F.lengthSq() < 0.03) F.set(1, 0, 0).addScaledVector(T, -T.x); } // path runs along `back`
+    F.normalize();
+    Rv.copy(T).multiplyScalar(up).cross(F).normalize();
+    const r = rings[i], e = 2 / (r.n ?? 2);
+    for (let j = 0; j <= ring; j++) {
+      const u = j / ring, a = Math.PI * 2 * (0.75 - u), c = Math.cos(a), s = Math.sin(a);
+      const cx = Math.sign(c) * Math.pow(Math.abs(c), e), sx = Math.sign(s) * Math.pow(Math.abs(s), e);
+      P.copy(C[i]).addScaledVector(Rv, cx * r.rx).addScaledVector(F, sx * (s < 0 ? r.rzF ?? r.rz : r.rz));
+      pos.push(P.x, P.y, P.z); uv.push(u, vs[i]);
+    }
+  }
+  const W = ring + 1;
+  for (let i = 0; i < S - 1; i++) for (let j = 0; j < ring; j++) {
+    const a = i * W + j, b = a + 1, c = a + W, d = c + 1;
+    if (up > 0) idx.push(a, b, c, b, d, c); else idx.push(a, c, b, b, c, d);
+  }
+  if (caps) {
+    for (const [i, s] of [[0, -1], [S - 1, 1]]) {
+      T.copy(C[Math.min(S - 1, i + 1)]).sub(C[Math.max(0, i - 1)]).normalize();
+      const r = rings[i], ci = pos.length / 3, bulge = Math.min(r.rx, r.rz) * (r.cap ?? 0.5);
+      P.copy(C[i]).addScaledVector(T, s * bulge); pos.push(P.x, P.y, P.z); uv.push(0.5, vs[i]);
+      for (let j = 0; j < ring; j++) { const p = i * W + j, q = p + 1; if ((s > 0) === (up > 0)) idx.push(ci, p, q); else idx.push(ci, q, p); }
+    }
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+  g.setIndex(idx);
+  g.computeVertexNormals();
+  // seam: both copies of the seam vertex share one normal
+  const nor = g.attributes.normal;
+  for (let i = 0; i < S; i++) {
+    const a = i * W, b = a + ring, x = nor.getX(a) + nor.getX(b), y = nor.getY(a) + nor.getY(b), z = nor.getZ(a) + nor.getZ(b), l = Math.hypot(x, y, z) || 1;
+    nor.setXYZ(a, x / l, y / l, z / l); nor.setXYZ(b, x / l, y / l, z / l);
+  }
+  return g;
+}
+
+/** Catmull-Rom subdivision of ringLoft rings (centres, radii and v): `n` rings per original span, for smooth shoulders and elbows. */
+export function smoothRings(rings, n = 3) {
+  const out = [], S = rings.length, keys = ['rx', 'rz', 'rzF', 'v'];
+  const cr = (a, b, c, d, t) => 0.5 * (2 * b + (c - a) * t + (2 * a - 5 * b + 4 * c - d) * t * t + (3 * b - a - 3 * c + d) * t * t * t);
+  const get = (i) => rings[Math.min(S - 1, Math.max(0, i))];
+  for (let i = 0; i < S - 1; i++) for (let k = 0; k < n; k++) {
+    const t = k / n, A = get(i - 1), B = get(i), C = get(i + 1), E = get(i + 2), r = { ...B };
+    r.c = [0, 1, 2].map((j) => cr(A.c[j], B.c[j], C.c[j], E.c[j], t));
+    for (const key of keys) { const f = (q) => q[key] ?? (key === 'rzF' ? q.rz : key === 'v' ? rings.indexOf(q) / (S - 1) : 0); r[key] = cr(f(A), f(B), f(C), f(E), t); }
+    out.push(r);
+  }
+  const L = rings[S - 1];
+  out.push({ ...L, rzF: L.rzF ?? L.rz, v: L.v ?? 1 });
+  return out;
+}
+
 /** Tapered capsule from a to b (rounded both ends): limbs, pipes, lamps. Returns Batch.add options + geometry. */
 export function limbGeo(len, ra, rb, segs = 10) {
   return cached(`lb${len.toFixed(3)}|${ra}|${rb}|${segs}`, () => {
@@ -242,9 +313,15 @@ export class Batch {
       const m = o.anim ?? [0, 0, 0, 0], a = new Float32Array(n * 4);
       for (let i = 0; i < n; i++) a.set(m, i * 4);
       g.setAttribute('anim', new THREE.BufferAttribute(a, 4));
+      // rig = [part, pivotY, side, pivotY2]: which joint(s) this vertex turns about when the person walks (materials.js)
+      const rg = o.rig ?? [0, 0, 0, 0], b2 = new Float32Array(n * 4);
+      for (let i = 0; i < n; i++) b2.set(rg, i * 4);
+      g.setAttribute('rig', new THREE.BufferAttribute(b2, 4));
     }
     g.computeBoundingBox();
-    g.userData.cz = (g.boundingBox.min.z + g.boundingBox.max.z) / 2;
+    // (a fresh object: clone() shares userData with the unit primitive, so every box used to land in the slice of the
+    // LAST box added anywhere, which hid box-shaped street props and stopped the buildings' boxes being culled)
+    g.userData = { cz: (g.boundingBox.min.z + g.boundingBox.max.z) / 2 };
     this.geoms.push(g);
     return this;
   }

@@ -8,13 +8,16 @@ import * as THREE from 'three';
 import { Batch, G, MAT, rbox, tube, lathe, loft, rng } from './kit.js';
 import { STREET } from './city.js';
 import { buildTukTuk, spinWheels } from './tuktuk.js';
-import { wheelGeo, addPerson } from './parts.js';
+import { wheelGeo } from './parts.js';
+import { addPerson } from './human.js';
 
 const HP = Math.PI / 2, FLAT = [-HP, 0, 0];
 const GLASS = 0x0b1020, CH = 0xeeeef4, TAIL = 0xff0018, BLACK = 0x0c0c10;
 
 function kit(V) {
-  return { b: new Batch({ pbr: true, uv: V.white, m: MAT.paint }), glow: new Batch(), wheels: [], V };
+  const b = new Batch({ pbr: true, uv: V.white, m: MAT.paint });
+  b.T = V.people; // passengers are dressed from the people tiles in the vehicle atlas
+  return { b, gl: new Batch({ pbr: true, uv: V.white, m: MAT.glass }), glow: new Batch(), wheels: [], V };
 }
 /** Tail-light halos + the red smear they leave on the wet road behind + headlight pool. */
 function lights(k, tex, x, y, zTail, zHead, size, roadW) {
@@ -30,7 +33,7 @@ function arches(k, x, zs, r) {
     k.wheels.push({ x: s * (x - 0.075), z, r, w: 1 });
   }
 }
-const model = (k, name) => ({ name, geometry: k.b.geometry(), glow: k.glow.geometry(), wheels: k.wheels });
+const model = (k, name) => ({ name, geometry: k.b.geometry(), glass: k.gl.empty ? null : k.gl.geometry(), glow: k.glow.geometry(), wheels: k.wheels });
 
 // ---------------------------------------------------------------------------
 // Toyota-style saloon taxi
@@ -100,23 +103,55 @@ function sedanTaxi(tex, { body, top, name }) {
 // Red-and-cream city bus
 // ---------------------------------------------------------------------------
 function cityBus(tex) {
-  const V = tex.veh.rects, k = kit(V), b = k.b;
-  const RED = 0xc81e26, CREAM = 0xe9dfc4, L = 10.5, hz = L / 2;
+  const V = tex.veh.rects, k = kit(V), b = k.b, gl = k.gl, R = rng(2525);
+  const RED = 0xc81e26, CREAM = 0xe9dfc4, L = 10.5, hz = L / 2, SILL = 1.7, HEAD = 2.56;
   const sec = (z, w, y0, y1, n) => ({ z, w, y0, y1, n });
+  const skin = { uv: V.skinBus, proj: [-hz, hz, 0.38, 3.1], m: MAT.oldPaint };
+  // The body is built in three pieces so the side windows are real openings: lower shell up to the
+  // window sill (its top is the dark deck you see the seats standing on), roof, and solid end blocks.
   b.add(loft([
-    sec(-hz, 1.05, 0.6, 2.86, 4), sec(-hz + 0.08, 1.2, 0.46, 3.0, 5.5), sec(-hz + 0.3, 1.25, 0.4, 3.08, 7), sec(-2, 1.25, 0.38, 3.1, 8),
-    sec(2, 1.25, 0.38, 3.1, 8), sec(hz - 0.3, 1.25, 0.4, 3.08, 7), sec(hz - 0.08, 1.2, 0.46, 3.0, 5.5), sec(hz, 1.05, 0.6, 2.86, 4),
-  ], 32), { color: RED, uv: V.skinBus, proj: [-hz, hz, 0.38, 3.1], colorAt: (x, y) => (y < 0.52 ? 0x16161a : y > 1.56 ? CREAM : y > 1.46 ? 0xf2c81a : null), m: MAT.oldPaint });
-  // side windows: lit interior with passengers, in dark rubber frames
-  for (let z = -hz + 1.15, i = 0; z < hz - 0.7; z += 1.3, i++) {
+    sec(-hz, 1.05, 0.6, SILL - 0.03, 4), sec(-hz + 0.08, 1.2, 0.46, SILL, 5.5), sec(-hz + 0.3, 1.25, 0.4, SILL, 7), sec(-2, 1.25, 0.38, SILL, 8),
+    sec(2, 1.25, 0.38, SILL, 8), sec(hz - 0.3, 1.25, 0.4, SILL, 7), sec(hz - 0.08, 1.2, 0.46, SILL, 5.5), sec(hz, 1.05, 0.6, SILL - 0.03, 4),
+  ], 32), { color: RED, ...skin, colorAt: (x, y) => (y > SILL - 0.02 && Math.abs(x) < 1.17 ? 0x15161a : y < 0.52 ? 0x16161a : y > 1.56 ? CREAM : y > 1.46 ? 0xf2c81a : null) });
+  b.add(loft([
+    sec(-hz, 1.05, HEAD, 2.86, 4), sec(-hz + 0.08, 1.2, HEAD, 3.0, 5.5), sec(-hz + 0.3, 1.25, HEAD, 3.08, 7), sec(-2, 1.25, HEAD, 3.1, 8),
+    sec(2, 1.25, HEAD, 3.1, 8), sec(hz - 0.3, 1.25, HEAD, 3.08, 7), sec(hz - 0.08, 1.2, HEAD, 3.0, 5.5), sec(hz, 1.05, HEAD, 2.86, 4),
+  ], 32), { color: CREAM, ...skin });
+  const Z0 = -hz + 0.5, Z1 = hz - 0.9; // the glazed length
+  b.add(loft([sec(-hz, 1.05, SILL - 0.02, HEAD + 0.02, 4), sec(-hz + 0.08, 1.2, SILL - 0.02, HEAD + 0.02, 5.5), sec(-hz + 0.3, 1.25, SILL - 0.02, HEAD + 0.02, 7), sec(Z0, 1.25, SILL - 0.02, HEAD + 0.02, 8)], 32), { color: CREAM, ...skin });
+  b.add(loft([sec(Z1, 1.25, SILL - 0.02, HEAD + 0.02, 8), sec(hz - 0.3, 1.25, SILL - 0.02, HEAD + 0.02, 7), sec(hz - 0.08, 1.2, SILL - 0.02, HEAD + 0.02, 5.5), sec(hz, 1.05, SILL - 0.02, HEAD + 0.02, 4)], 32), { color: CREAM, ...skin });
+  // ---- interior: lit ceiling, tube lights, seats, poles, passengers --------------
+  b.add(G.plane, { p: [0, HEAD - 0.004, (Z0 + Z1) / 2], r: [HP, 0, 0], s: [2.44, Z1 - Z0, 1], uv: V.grain, color: 0xd9dccb, m: [0.9, 0, 0.22] });
+  for (const x of [-0.55, 0.55]) b.add(rbox(0.07, 0.03, Z1 - Z0 - 0.6, 0.012, 1), { p: [x, HEAD - 0.03, (Z0 + Z1) / 2], color: 0xeafff4, bright: 2.1, m: MAT.emis });
+  for (const x of [-0.32, 0.32]) b.add(tube([[x, HEAD - 0.16, Z0 + 0.2], [x, HEAD - 0.16, 0], [x, HEAD - 0.16, Z1 - 0.2]], 0.014, 5), { color: CH, m: MAT.chrome });
+  b.add(G.plane, { p: [0, 2.13, Z0 + 0.012], s: [2.44, HEAD - SILL, 1], uv: V.grain, color: 0x8a9488, m: [0.8, 0, 0.14] });               // bulkhead behind the driver
+  b.add(G.plane, { p: [0, 2.13, Z1 - 0.012], r: [0, Math.PI, 0], s: [2.44, HEAD - SILL, 1], uv: V.grain, color: 0x8a9488, m: [0.8, 0, 0.14] });
+  const lit = { m: [0.9, 0, 0.1], dim: 0.9, bust: true };
+  for (let z = Z0 + 1.0, i = 0; z < Z1 - 0.1; z += 0.95, i++) {
     for (const s of [-1, 1]) {
-      if (s < 0 && (i === 0 || i === 4)) { // folding doors on the kerb side
-        b.add(rbox(0.03, 2.0, 1.1, 0.012, 1), { p: [s * 1.25, 1.55, z], color: 0x1a1c22, m: MAT.plastic });
-        for (const dz of [-0.27, 0.27]) b.add(G.plane, { p: [s * 1.276, 1.9, z + dz], r: [0, s * HP, 0], s: [0.46, 1.1, 1], uv: V.busWin, color: 0xbfe8dc, bright: 0.75, m: MAT.emis });
-        continue;
+      if (s < 0 && (i === 0 || i === 5)) continue; // door wells
+      b.add(rbox(0.88, 0.56, 0.075, 0.035, 2), { p: [s * 0.74, SILL + 0.26, z], r: [0.08, 0, 0], uv: V.busSeat, color: 0x2f62a8, m: [0.5, 0.02, 0.07, 0.3] });
+      b.add(tube([[s * 0.34, SILL + 0.5, z + 0.02], [s * 0.5, SILL + 0.585, z + 0.03], [s * 1.1, SILL + 0.585, z + 0.03]], 0.013, 5), { color: CH, m: MAT.chrome });
+      for (const px of [0.52, 0.95]) if (R() < 0.5) addPerson(b, s * px, z - 0.2, (R() - 0.5) * 0.5, R, { sit: true, y: SILL - 0.48, ...lit, pose: R() < 0.3 ? 'phone' : 'lap' });
+    }
+    if (i % 3 === 1) for (const s of [-1, 1]) b.add(G.cyl, { p: [s * 0.3, 2.13, z - 0.3], s: [0.014, HEAD - SILL, 0.014], color: CH, m: MAT.chrome });
+  }
+  addPerson(b, 0.1, 1.6, Math.PI * 0.6, R, { y: SILL - 0.9, ...lit, pose: 'phone' }); // one strap-hanger in the aisle
+  // ---- side glazing: pillars, rails, sliding-pane bar; the glass is real, tinted, reflective -------
+  const NW = 7, pitch = (Z1 - Z0) / NW;
+  for (const s of [-1, 1]) {
+    for (let i = 0; i <= NW; i++) b.add(rbox(0.06, HEAD - SILL + 0.04, i === 0 || i === NW ? 0.12 : 0.085, 0.02, 1), { p: [s * 1.222, (SILL + HEAD) / 2, Z0 + i * pitch], color: CREAM, uv: V.skinPaint, m: MAT.oldPaint });
+    for (const y of [SILL + 0.012, HEAD - 0.012]) b.add(rbox(0.05, 0.045, Z1 - Z0, 0.012, 1), { p: [s * 1.232, y, (Z0 + Z1) / 2], color: 0x14161a, m: MAT.rubber, uv: V.grain });
+    b.add(rbox(0.022, 0.03, Z1 - Z0, 0.008, 1), { p: [s * 1.243, SILL + 0.44, (Z0 + Z1) / 2], color: 0xb8bcc4, m: MAT.steel });
+    for (let i = 0; i < NW; i++) {
+      const zc = Z0 + (i + 0.5) * pitch;
+      gl.add(G.plane, { p: [s * 1.238, (SILL + HEAD) / 2, zc], r: [0, s * HP, 0], s: [pitch - 0.06, HEAD - SILL - 0.04, 1], color: 0x86b4a6 });
+      b.add(rbox(0.016, 0.38, 0.024, 0.006, 1), { p: [s * 1.246, SILL + 0.64, zc + 0.02], color: 0xb8bcc4, m: MAT.steel }); // where the two sliding panes overlap
+      if (s < 0 && (i === 0 || i === 4)) { // folding doors on the kerb side: dark leaves with their own lower lights
+        b.add(rbox(0.035, SILL - 0.56, pitch - 0.1, 0.012, 1), { p: [s * 1.252, (SILL + 0.56) / 2, zc], color: 0x1a1c22, m: MAT.plastic, uv: V.grain });
+        for (const dz of [-0.3, 0.3]) b.add(rbox(0.012, 0.62, 0.42, 0.005, 1), { p: [s * 1.272, 1.2, zc + dz], color: GLASS, m: MAT.glass });
+        b.add(rbox(0.03, HEAD - SILL, 0.05, 0.01, 1), { p: [s * 1.246, (SILL + HEAD) / 2, zc], color: 0x1a1c22, m: MAT.rubber });
       }
-      b.add(rbox(0.03, 0.9, 1.2, 0.012, 1), { p: [s * 1.245, 2.12, z], color: 0x101216, m: MAT.plastic });
-      b.add(G.plane, { p: [s * 1.27, 2.12, z], r: [0, s * HP, 0], s: [1.1, 0.78, 1], uv: V.busWin, color: 0xdff4ec, bright: 0.95, m: MAT.emis });
     }
   }
   for (const s of [-1, 1]) {
@@ -127,9 +162,9 @@ function cityBus(tex) {
     b.add(G.plane, { p: [s * 1.262, 1.02, s > 0 ? -4.5 : 3.95], r: [0, s * HP, 0], s: [0.44, 0.44, 1], uv: V.num25, color: 0xffffff, m: [0.4, 0, 0.3, 0.5] });
     b.add(G.plane, { p: [s * 1.262, 0.78, s > 0 ? 3.9 : -2.2], r: [0, s * HP, 0], s: [0.5, 0.18, 1], uv: V.stkSafe, color: 0xffffff, m: [0.4, 0, 0.2, 0.5] });
   }
-  // rear: window, LED route board, engine grille, lamp clusters, bumper
-  b.add(rbox(2.0, 0.84, 0.03, 0.012, 1), { p: [0, 2.14, hz - 0.005], color: 0x101216, m: MAT.plastic });
-  b.add(G.plane, { p: [0, 2.14, hz + 0.022], s: [1.9, 0.74, 1], uv: V.busRear, color: 0xdff4ec, bright: 0.9, m: MAT.emis });
+  // rear: dark reflective window in a rubber frame, LED route board, engine grille, lamp clusters, bumper
+  b.add(rbox(2.0, 0.84, 0.03, 0.012, 1), { p: [0, 2.14, hz - 0.005], color: 0x101216, m: MAT.rubber, uv: V.grain });
+  b.add(rbox(1.88, 0.72, 0.03, 0.03, 2), { p: [0, 2.14, hz + 0.008], color: GLASS, m: MAT.glass });
   b.add(rbox(1.9, 0.38, 0.05, 0.02, 1), { p: [0, 2.78, hz - 0.02], color: 0x08080a, m: MAT.plastic });
   b.add(G.plane, { p: [0, 2.78, hz + 0.016], s: [1.8, 0.32, 1], uv: V.bus, color: 0xffffff, bright: 1.7, m: MAT.emis });
   b.add(G.plane, { p: [0, 1.0, hz + 0.012], s: [1.5, 0.6, 1], uv: V.grille, color: 0xffffff, m: MAT.plastic });
@@ -219,7 +254,7 @@ function songthaew(tex) {
   b.add(G.plane, { p: [0, 0.64, 2.456], s: [0.5, 0.25, 1], uv: V.plateTaxi, color: 0xffffff, m: [0.5, 0, 0.3] });
   b.add(G.plane, { p: [0, 0.89, 2.452], s: [0.42, 0.15, 1], uv: V.stkLove, color: 0xffffff, m: [0.4, 0, 0.2, 0.5] });
   b.add(G.plane, { p: [-0.5, 0.7, 2.452], s: [0.15, 0.15, 1], uv: V.stkYant, color: 0xffffff, m: [0.4, 0, 0.2, 0.5] });
-  const lit = { m: [0.9, 0, 0.12], dim: 1.1 };
+  const lit = { m: [0.9, 0, 0.12], dim: 1.0 };
   addPerson(b, -0.52, 1.6, -HP, R, { sit: true, y: 0.74, ...lit });
   addPerson(b, 0.52, 0.5, HP, R, { sit: true, y: 0.74, ...lit, pose: 'phone' });
   addPerson(b, 0.52, 1.5, HP, R, { sit: true, y: 0.74, ...lit });
@@ -303,6 +338,7 @@ export function buildTraffic(scene, tex, M) {
     const body = new THREE.Mesh(m.geometry, M.veh); body.name = 'body';
     const glow = new THREE.Mesh(m.glow, M.glow); glow.name = 'glow'; glow.renderOrder = 3;
     group.add(body, glow);
+    if (m.glass) { const glass = new THREE.Mesh(m.glass, M.vehGlass); glass.name = 'glass'; glass.renderOrder = 1; group.add(glass); }
     group.position.set(x, 0, z); scene.add(group);
     const v = { group, speed, odo: 0 };
     for (const w of m.wheels) slots.push({ v, ...w });

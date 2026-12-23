@@ -7,23 +7,30 @@ import * as THREE from 'three';
 export function buildMaterials(tex) {
   const M = {};
   // Facade atlas. Flat-coloured city parts sample its white swatch + vertex colour.
-  M.cityBasic = new THREE.MeshBasicMaterial({ map: tex.facade.texture, vertexColors: true }); // Low tier
   // High / Ultra: "baked + sheen". The painted night lighting still drives the
   // look (it is fed in as emissive), but the surface is a real PBR surface with
   // a normal map and a roughness map, so window glass, tiles, shutters and wet
   // pavers catch the neon environment and the key light as you drive past.
-  M.city = new THREE.MeshStandardMaterial({
-    map: tex.facade.texture, vertexColors: true, normalMap: tex.facade.normal, roughnessMap: tex.facade.rough,
-    roughness: 1, metalness: 0, normalScale: new THREE.Vector2(0.85, 0.85),
-  });
-  M.city.envMapIntensity = 0.8;
-  M.city.onBeforeCompile = (shader) => {
-    shader.fragmentShader = shader.fragmentShader.replace(
-      '#include <emissivemap_fragment>',
-      '#include <emissivemap_fragment>\n  totalEmissiveRadiance = diffuseColor.rgb;\n  diffuseColor.rgb *= 0.22;',
-    );
+  const baked = (t) => {
+    const m = new THREE.MeshStandardMaterial({
+      map: t.texture, vertexColors: true, normalMap: t.normal, roughnessMap: t.rough,
+      roughness: 1, metalness: 0, normalScale: new THREE.Vector2(0.85, 0.85),
+    });
+    m.envMapIntensity = 0.8;
+    m.onBeforeCompile = (shader) => {
+      shader.fragmentShader = shader.fragmentShader.replace(
+        '#include <emissivemap_fragment>',
+        '#include <emissivemap_fragment>\n  totalEmissiveRadiance = diffuseColor.rgb;\n  diffuseColor.rgb *= 0.22;',
+      );
+    };
+    m.customProgramCacheKey = () => 'cityBaked';
+    return m;
   };
-  M.city.customProgramCacheKey = () => 'cityBaked';
+  M.cityBasic = new THREE.MeshBasicMaterial({ map: tex.facade.texture, vertexColors: true }); // Low tier
+  M.city = baked(tex.facade);
+  // Shop atlas: interiors, shutters, shop furniture, stalls, street clutter (shoptex.js). Same two materials.
+  M.shopBasic = new THREE.MeshBasicMaterial({ map: tex.shop.texture, vertexColors: true });
+  M.shop = baked(tex.shop);
   // Neon signs + decals. Vertex colour carries the HDR brightness (>1 blooms).
   // polygonOffset: sign faces and road decals always win the depth test against the box / road just behind them.
   M.sign = new THREE.MeshBasicMaterial({
@@ -53,31 +60,65 @@ export function buildMaterials(tex) {
   // Pedestrians: unlit like the rest of the Low-tier city, but animated in the
   // vertex shader from the `anim` attribute [pivotX, pivotZ, phase, walkSpeed].
   M.uTime = { value: 0 };
-  M.people = new THREE.MeshBasicMaterial({ map: tex.facade.texture, vertexColors: true });
+  M.people = new THREE.MeshBasicMaterial({ map: tex.people.texture, vertexColors: true });
   M.people.onBeforeCompile = (shader) => {
     shader.uniforms.uTime = M.uTime;
     shader.vertexShader = shader.vertexShader
-      .replace('#include <common>', '#include <common>\nattribute vec4 anim;\nuniform float uTime;')
+      .replace('#include <common>', `#include <common>
+attribute vec4 anim;
+attribute vec4 rig;
+uniform float uTime;
+vec2 utRot(vec2 p, float a) { float c = cos(a), s = sin(a); return vec2(p.x * c - p.y * s, p.x * s + p.y * c); }`)
       .replace('#include <begin_vertex>', `#include <begin_vertex>
   {
-    float hgt = max(transformed.y - 0.16, 0.0), ph = anim.z;
-    if (abs(anim.w) < 0.01) {            // standing / sitting: sway and shift weight
-      transformed.x += sin(uTime * 1.1 + ph) * 0.024 * hgt;
-      transformed.z += sin(uTime * 0.8 + ph * 1.7) * 0.018 * hgt;
-      transformed.y += sin(uTime * 1.9 + ph) * 0.008 * smoothstep(0.7, 1.4, hgt);
-    } else {                             // strolling along the pavement, wrapping round the block
-      float zz = anim.y - anim.w * uTime;
+    vec3 nrm = normal;
+    float ph = anim.z, part = rig.x;
+    if (abs(anim.w) < 0.01) {            // standing / sitting: shift weight, breathe, look about
+      float hgt = max(transformed.y - (part > 9.5 ? rig.y : 0.16), 0.0);
+      float s1 = sin(uTime * 0.9 + ph), s2 = sin(uTime * 0.57 + ph * 1.7);
+      transformed.x += (s1 * 0.016 + s2 * 0.008) * hgt;
+      transformed.z += (s2 * 0.013 + sin(uTime * 0.31 + ph * 2.3) * 0.008) * hgt;
+      transformed.y += sin(uTime * 1.7 + ph) * 0.005 * smoothstep(0.75, 1.3, hgt);
+    } else {                             // walking: hips, knees, shoulders and elbows turn about their joints
+      float dir = sign(anim.w);
+      float cyc = uTime * 4.7 * abs(anim.w) + ph;
+      float sw = sin(cyc) * rig.z;
+      if (part > 0.5 && part < 2.5) {    // leg: swings from the hip, the knee folds as the foot comes through
+        if (part > 1.5) {
+          float flex = (0.08 + 0.95 * smoothstep(-0.15, 1.0, cos(cyc) * rig.z)) * dir;
+          vec2 q = utRot(transformed.yz - vec2(rig.w, anim.y), -flex);
+          transformed.yz = vec2(rig.w, anim.y) + q; nrm.yz = utRot(nrm.yz, -flex);
+        }
+        float a = dir * (sw * 0.46 + 0.04);
+        vec2 q = utRot(transformed.yz - vec2(rig.y, anim.y), a);
+        transformed.yz = vec2(rig.y, anim.y) + q; nrm.yz = utRot(nrm.yz, a);
+      } else if (part > 2.5 && part < 4.5) { // arm: opposite to the leg on its side, elbow a little bent
+        if (part > 3.5) {
+          float bend = (0.22 + 0.3 * max(-sw, 0.0)) * dir;
+          vec2 q = utRot(transformed.yz - vec2(rig.w, anim.y), bend);
+          transformed.yz = vec2(rig.w, anim.y) + q; nrm.yz = utRot(nrm.yz, bend);
+        }
+        float a = -dir * sw * 0.36;
+        vec2 q = utRot(transformed.yz - vec2(rig.y, anim.y), a);
+        transformed.yz = vec2(rig.y, anim.y) + q; nrm.yz = utRot(nrm.yz, a);
+      } else {                           // body: counter-rotates a touch and leans into the walk
+        float tw = sin(cyc) * 0.05 * smoothstep(0.9, 1.4, transformed.y);
+        transformed.z += tw * (transformed.x - anim.x) * dir - dir * 0.03 * max(transformed.y - 1.0, 0.0);
+      }
+      transformed.y += (0.5 - 0.5 * cos(cyc * 2.0)) * 0.022;
+      float zz = anim.y - anim.w * uTime; // strolling along the pavement, wrapping round the block
       transformed.z += (mod(zz + 205.0, 222.0) - 205.0) - anim.y;
-      float stride = uTime * 5.5 * abs(anim.w) + ph;
-      float leg = max(1.04 - transformed.y, 0.0);
-      transformed.z += sign(transformed.x - anim.x) * sin(stride) * leg * 0.46;
-      float arm = smoothstep(0.02, 0.2, abs(transformed.x - anim.x) - 0.17) * step(1.04, transformed.y) * max(1.56 - transformed.y, 0.0);
-      transformed.z -= sign(transformed.x - anim.x) * sin(stride) * arm * 0.5;
-      transformed.y += abs(cos(stride)) * 0.022;
     }
+    // street lighting: warm shop light from the facade side, neon from the road side, sodium from above
+    float sx = anim.x >= 0.0 ? 1.0 : -1.0;
+    vec3 lit = vec3(0.42, 0.38, 0.56) * (0.8 + 0.2 * nrm.y)
+      + vec3(1.0, 0.76, 0.52) * max(dot(nrm, normalize(vec3(sx * 0.9, 0.25, 0.25))), 0.0) * 0.85
+      + vec3(0.95, 0.4, 0.8) * max(dot(nrm, normalize(vec3(-sx * 0.8, 0.3, 0.5))), 0.0) * 0.42
+      + vec3(1.0, 0.7, 0.4) * max(nrm.y, 0.0) * 0.22;
+    vColor.rgb *= lit;
   }`);
   };
-  M.people.customProgramCacheKey = () => 'people';
+  M.people.customProgramCacheKey = () => 'people2';
   M.road = new THREE.MeshBasicMaterial({ map: tex.asphalt.albedo, color: 0x8c86b4 }); // Low tier road
   // Road paint sits a hair above the asphalt; polygonOffset stops z-fighting far away.
   M.paintLines = new THREE.MeshBasicMaterial({
@@ -103,8 +144,13 @@ export function buildMaterials(tex) {
   M.veh.envMapIntensity = 2.0;
   M.vehGlass = pbrPatch(new THREE.MeshPhysicalMaterial({ ...vehOpts(), clearcoat: 0, transparent: true, opacity: 0.36, depthWrite: false, side: THREE.DoubleSide }), M);
   M.vehGlass.envMapIntensity = 2.0;
+  // The hero driver: same per-vertex PBR shader on his own atlas (skin, vest, tattoos, gold), with a faint sweat sheen.
+  M.chara = pbrPatch(new THREE.MeshPhysicalMaterial({
+    map: tex.chara.texture, normalMap: tex.chara.detail, normalScale: new THREE.Vector2(1, 1), vertexColors: true, clearcoat: 1, clearcoatRoughness: 0.3,
+  }), M);
+  M.chara.envMapIntensity = 1.0;
   /** a / b = PMREM textures of the same size; vehicles show mix(a, b, M.envMix.value). */
-  M.setVehicleEnv = (a, b) => { M.veh.envMap = M.vehGlass.envMap = a; M.envB.value = b || a; };
+  M.setVehicleEnv = (a, b) => { M.veh.envMap = M.vehGlass.envMap = M.chara.envMap = a; M.envB.value = b || a; };
   /** Low tier: no clear-coat layer (one reflection lookup less per pixel). */
   M.setVehicleQuality = (lit) => { const cc = lit ? 1 : 0; if (M.veh.clearcoat !== cc) { M.veh.clearcoat = cc; M.veh.needsUpdate = true; } };
   return M;

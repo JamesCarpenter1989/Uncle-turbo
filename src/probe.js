@@ -15,7 +15,7 @@ import * as THREE from 'three';
 
 const SIZE = 256;
 const LAYER = 3;                 // what the probes see: buildings, signs, halos, traffic bodies, plain road
-const SEEN = /^(city-?\d|signs$|cityGlow$|roadStreaks$|roadBasic$|body$|shell$|glow$|halo$)/;
+const SEEN = /^(city-?\d|shop-?\d|signs$|cityGlow$|roadStreaks$|roadBasic$|body$|shell$|glow$|halo$)/;
 
 export function createProbes(renderer, scene, M, hooks) {
   const cubeRT = new THREE.WebGLCubeRenderTarget(SIZE, { type: THREE.HalfFloatType, generateMipmaps: false });

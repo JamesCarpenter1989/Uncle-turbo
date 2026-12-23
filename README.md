@@ -5,7 +5,7 @@ Built with Three.js + Rapier, played in the browser (phone landscape + gamepad),
 
 ## Status
 
-**Stage 0.6 · polish pass** — 200 m of Yaowarat Road at night with simple arcade steering (no physics yet).
+**Stage 0.7 · realism pass** — 200 m of Yaowarat Road at night with simple arcade steering (no physics yet).
 Hold the left / right half of the screen to steer (or arrow keys / WASD).
 
 Quality button (top-right) cycles **Ultra → High → Low**. Ultra is the default; if the frame rate stays
@@ -15,6 +15,11 @@ URL to force a tier and switch the auto step-down off.
 - Ultra / High: multisampled HDR rendering (4x / 2x), threshold bloom, PBR city sheen, real planar
   reflections on the wet road, clear-coated car paint reflecting a live probe of the street.
 - Low: unlit city, sprite "reflections", fixed reflection probe, no post-processing (screen MSAA only).
+
+Stage 0.7 added: Somchai as a sculpted, realistically proportioned figure on his own atlas (`somchai.js`,
+`chartex.js`); textured pedestrians with jointed walk animation (`human.js`); shop mouths as real recesses with
+interiors, shutters and furniture from a shop atlas (`shoptex.js`); see-through reflective bus windows with an
+interior. Asset and licence notes: `CREDITS.md`.
 
 Look tuning lives in one place: `LOOK` in `src/post.js` (exposure, bloom threshold / strength / spread, grain).
 

@@ -12,6 +12,8 @@
 import * as THREE from 'three';
 import { rng, pick } from './kit.js';
 import { buildVehicleAtlas } from './vehtex.js';
+import { buildCharaAtlas, buildPeopleAtlas } from './chartex.js';
+import { buildShopAtlas } from './shoptex.js';
 
 // One font stack for mixed Thai / Chinese / Latin sign text. Kanit and
 // Noto Sans TC come from Google Fonts (see index.html); the rest are fallbacks.
@@ -19,7 +21,7 @@ export const FONT = (px, w = 900) =>
   `${w} ${px}px Kanit, "Noto Sans TC", "Noto Sans Thai", "Noto Sans CJK TC", "Noto Sans CJK SC", "PingFang TC", "Microsoft JhengHei", sans-serif`;
 
 /** Text used on canvases, so main.js can ask the browser to load those glyphs first. */
-export const FONT_PROBE_CJK = '大金行燕窩中藥海鲜興茶麵和記酒家藥旅社唐人街';
+export const FONT_PROBE_CJK = '大金行燕窩中藥海鲜興茶麵和記酒家藥旅社唐人街福便利店';
 export const FONT_PROBE_THAI = 'ทองรังนกขายยาร้านบะหมี่เยาวราชกรุงเทพมหานครลุงเทอร์โบซีฟู้ดห้างภัตตาคารปิดชาจีนโรงแรม';
 
 export function mk(w, h) {
@@ -81,130 +83,27 @@ export const SHOPS = [
   { kind: 'noodle', cn: '酒家', th: 'ภัตตาคาร', band: '#f5e9c8', ink: '#b0121a', lit: 1 },
   { kind: 'closed', cn: '藥行', th: 'ร้านยา', band: '#22382a', ink: '#8fa07f', lit: 0 },
   { kind: 'pharm', cn: '藥行', th: 'ยาจีน', band: '#6b3a12', ink: '#ffd98a', lit: 1 },
-  { kind: 'nest', cn: '燕窩', th: 'BIRD NEST', band: '#b4121b', ink: '#fff3c4', lit: 1 },
+  { kind: 'mart', cn: '便利店', th: 'มินิมาร์ท 24 ชม.', band: '#0f7a4a', ink: '#ffffff', lit: 1 },
   { kind: 'seafood', cn: '海鲜', th: 'SEAFOOD', band: '#0a5a6a', ink: '#ffffff', lit: 1 },
   { kind: 'closed', cn: '金興', th: 'ปิด', band: '#3a3320', ink: '#8a7a40', lit: 0 },
 ];
 export const KIND_LIGHT = {
   gold: 0xff5a36, nest: 0xff6a44, pharm: 0xffb060, seafood: 0x9fe0ff,
-  tea: 0xffd890, noodle: 0xd0ffe0, closed: null,
+  tea: 0xffd890, noodle: 0xd0ffe0, mart: 0xe0fff0, closed: null,
 };
-const KIND_CSS = { gold: '255,90,54', nest: '255,106,68', pharm: '255,176,96', seafood: '159,224,255', tea: '255,216,144', noodle: '208,255,224' };
+const KIND_CSS = { gold: '255,90,54', nest: '255,106,68', pharm: '255,176,96', seafood: '159,224,255', tea: '255,216,144', noodle: '208,255,224', mart: '224,255,240' };
 const WALLS = ['#b9ad95', '#a9b39c', '#9aa6ad', '#c2a878', '#b79a94', '#a8a39a', '#8f9c8c', '#c4b7a0', '#9c9186'];
 const FW = 512, FH = 1024;
 
-function drawShutter(c, x, y, w, h, tone = 120) {
-  // rolled-steel slats: each one has a lit top edge, a curved face and a shadow line
-  for (let yy = 0; yy < h; yy += 8) {
-    const g = c.createLinearGradient(0, y + yy, 0, y + yy + 8);
-    const hi = tone + 34, mid = tone, lo = tone - 46;
-    g.addColorStop(0, `rgb(${hi},${hi + 4},${hi + 10})`); g.addColorStop(0.35, `rgb(${mid},${mid + 4},${mid + 10})`);
-    g.addColorStop(0.85, `rgb(${lo + 20},${lo + 23},${lo + 28})`); g.addColorStop(1, `rgb(${Math.max(0, lo - 20)},${Math.max(0, lo - 18)},${Math.max(0, lo - 12)})`);
-    c.fillStyle = g; c.fillRect(x, y + yy, w, 8);
-  }
-  c.fillStyle = 'rgba(0,0,0,0.4)';
-  for (let xx = x + w / 4; xx < x + w - 4; xx += w / 4) c.fillRect(xx, y, 3, h); // guide rails
-  // rust creeping up from the bottom rail + a few dents
-  const rg = c.createLinearGradient(0, y + h - 50, 0, y + h);
-  rg.addColorStop(0, 'rgba(120,56,20,0)'); rg.addColorStop(1, 'rgba(120,56,20,0.4)');
-  c.fillStyle = rg; c.fillRect(x, y + Math.max(0, h - 50), w, Math.min(50, h));
-  for (let i = 0; i < 5; i++) { c.fillStyle = `rgba(110,52,20,${0.15 + ((i * 37) % 10) / 40})`; c.fillRect(x + ((i * 97) % Math.max(1, w - 30)), y + ((i * 53) % Math.max(1, h - 8)), 26 + ((i * 13) % 30), 8); }
-  if (h > 100) { c.fillStyle = '#1c1c20'; c.fillRect(x + w / 2 - 14, y + h - 22, 28, 12); c.fillStyle = '#b89a30'; c.fillRect(x + w / 2 - 5, y + h - 12, 10, 12); } // handle + padlock
-}
-
-function drawShopInterior(c, shop, R) {
-  // Opening: x 34..478, y 782..1008 (ground floor ≈ 3.4 m tall).
-  const x = 34, y = 782, w = 444, h = 226;
-  const k = shop.kind;
-  c.save(); c.beginPath(); c.rect(x, y, w, h); c.clip();
-  if (k === 'closed') {
-    drawShutter(c, x, y, w, h, 62);
-    // old posters + a dim painted number
-    for (let i = 0; i < 4; i++) {
-      c.fillStyle = pick(R, ['#6c5f4a', '#5a4a52', '#4d5a55', '#6a3a3a']);
-      c.fillRect(x + 20 + R() * (w - 90), y + 40 + R() * 110, 30 + R() * 30, 40 + R() * 30);
-    }
-    c.fillStyle = 'rgba(0,0,0,0.45)'; c.fillRect(x, y, w, h);
-    c.restore();
-    return;
-  }
-  if (k === 'gold' || k === 'nest') {
-    const g = c.createLinearGradient(0, y, 0, y + h);
-    g.addColorStop(0, '#ff3a2a'); g.addColorStop(0.5, '#d4121c'); g.addColorStop(1, '#7c0009');
-    c.fillStyle = g; c.fillRect(x, y, w, h);
-    // ceiling tube lights
-    c.fillStyle = '#fff6d8'; c.fillRect(x + 30, y + 6, w - 60, 7);
-    // back-wall display: rows of gold chains / white nest boxes
-    for (let r = 0; r < 4; r++) for (let i = 0; i < 20; i++) {
-      c.fillStyle = k === 'gold' ? pick(R, ['#ffd24a', '#ffe98a', '#ffc21f', '#fff3b0']) : pick(R, ['#fff6e0', '#ffe9a8', '#ffffff']);
-      const bw = k === 'gold' ? 12 : 16;
-      c.fillRect(x + 26 + i * 20, y + 26 + r * 30, bw, k === 'gold' ? 20 + R() * 5 : 18);
-    }
-    // glass counter
-    c.fillStyle = '#5c0008'; c.fillRect(x + 16, y + 158, w - 32, 68);
-    c.fillStyle = '#fff1c2'; c.fillRect(x + 16, y + 150, w - 32, 12);
-    c.fillStyle = '#ffd24a'; for (let i = 0; i < 16; i++) c.fillRect(x + 30 + i * 25, y + 170, 16, 8);
-    c.strokeStyle = '#ffcf40'; c.lineWidth = 4; c.strokeRect(x + 3, y + 3, w - 6, h - 6);
-  } else if (k === 'noodle' || k === 'seafood') {
-    const g = c.createLinearGradient(0, y, 0, y + h);
-    if (k === 'noodle') { g.addColorStop(0, '#f2fff2'); g.addColorStop(1, '#a9d9b8'); }
-    else { g.addColorStop(0, '#eefaff'); g.addColorStop(1, '#8fc8e6'); }
-    c.fillStyle = g; c.fillRect(x, y, w, h);
-    c.fillStyle = '#ffffff'; c.fillRect(x + 20, y + 5, w - 40, 8);
-    // menu board
-    c.fillStyle = '#fffbe8'; c.fillRect(x + 240, y + 30, 180, 70);
-    c.fillStyle = '#c1121a'; for (let i = 0; i < 5; i++) c.fillRect(x + 250, y + 38 + i * 12, 90 + R() * 70, 5);
-    if (k === 'noodle') {
-      // hanging roast ducks
-      c.fillStyle = '#8a8f96'; c.fillRect(x + 20, y + 30, 200, 4);
-      for (let i = 0; i < 6; i++) {
-        c.fillStyle = pick(R, ['#a8501c', '#c26a22', '#8c3d14']);
-        c.beginPath(); c.ellipse(x + 40 + i * 32, y + 62, 11, 26, 0, 0, 7); c.fill();
-      }
-    } else {
-      // fish tanks
-      for (let i = 0; i < 2; i++) {
-        c.fillStyle = '#39c6e8'; c.fillRect(x + 20 + i * 108, y + 30, 96, 60);
-        c.fillStyle = '#d7fbff'; c.fillRect(x + 20 + i * 108, y + 30, 96, 6);
-        c.fillStyle = '#ff7a3a'; for (let j = 0; j < 5; j++) c.fillRect(x + 28 + i * 108 + R() * 76, y + 44 + R() * 36, 12, 5);
-      }
-    }
-    // steel counter + pot
-    c.fillStyle = '#9aa3aa'; c.fillRect(x + 14, y + 150, 250, 76);
-    c.fillStyle = '#d5dbe0'; c.fillRect(x + 14, y + 146, 250, 8);
-    c.fillStyle = '#6d757c'; c.fillRect(x + 40, y + 116, 60, 32);
-    // tables / stools silhouettes
-    c.fillStyle = '#3d4a4a'; c.fillRect(x + 300, y + 160, 110, 8); c.fillRect(x + 312, y + 168, 6, 58); c.fillRect(x + 392, y + 168, 6, 58);
-    c.fillStyle = '#c1121a'; c.fillRect(x + 290, y + 190, 26, 36); c.fillRect(x + 400, y + 190, 26, 36);
-    c.fillStyle = 'rgba(0,30,24,0.16)'; c.fillRect(x, y, w, h); // keep the white tube-light shops from blowing out
-  } else { // pharm, tea: warm wood
-    const g = c.createLinearGradient(0, y, 0, y + h);
-    g.addColorStop(0, '#ffc870'); g.addColorStop(1, '#8a4c18');
-    c.fillStyle = g; c.fillRect(x, y, w, h);
-    c.fillStyle = '#fff0c8'; c.fillRect(x + 40, y + 5, w - 80, 7);
-    // apothecary drawers / tea tins
-    for (let r = 0; r < 5; r++) for (let i = 0; i < 12; i++) {
-      c.fillStyle = k === 'pharm' ? pick(R, ['#7a3f14', '#6a340f', '#8a4a1a']) : pick(R, ['#1d5a3b', '#b4121b', '#d1a92a', '#7a3f14']);
-      c.fillRect(x + 22 + i * 34, y + 24 + r * 24, 30, 20);
-      c.fillStyle = '#e8c070'; c.fillRect(x + 34 + i * 34, y + 32 + r * 24, 6, 4);
-    }
-    c.fillStyle = '#4a2408'; c.fillRect(x + 14, y + 156, w - 28, 70);
-    c.fillStyle = '#e0a050'; c.fillRect(x + 14, y + 150, w - 28, 8);
-    // jars on the counter
-    for (let i = 0; i < 7; i++) { c.fillStyle = pick(R, ['#ffdf9a', '#f0b860', '#fff0c8']); c.fillRect(x + 40 + i * 54, y + 124, 22, 26); }
-  }
-  // a shopkeeper silhouette
-  if (R() < 0.75) {
-    const px = x + 80 + R() * 280;
-    c.fillStyle = 'rgba(20,10,14,0.85)';
-    c.beginPath(); c.arc(px, y + 112, 11, 0, 7); c.fill();
-    c.fillRect(px - 15, y + 124, 30, 40);
-  }
-  // roller shutter pulled part-way down
-  const sh = 22 + R() * 70;
-  drawShutter(c, x, y, w, sh, 96);
-  c.fillStyle = '#2a2d33'; c.fillRect(x, y + sh, w, 6);
-  c.restore();
+let _plaster = null;
+/** Small tiling noise: the tooth of painted plaster / sheet metal. */
+function plasterTile() {
+  if (_plaster) return _plaster;
+  const [pv, pc] = mk(128, 128), R = rng(31), img = pc.createImageData(128, 128);
+  for (let i = 0; i < 128 * 128; i++) { const v = 176 + R() * 79; img.data[i * 4] = img.data[i * 4 + 1] = img.data[i * 4 + 2] = v; img.data[i * 4 + 3] = 255; }
+  pc.putImageData(img, 0, 0);
+  for (let i = 0; i < 90; i++) { pc.fillStyle = `rgba(${R() < 0.5 ? '0,0,0' : '255,255,255'},${0.04 + R() * 0.08})`; pc.beginPath(); pc.arc(R() * 128, R() * 128, 2 + R() * 7, 0, 7); pc.fill(); }
+  return (_plaster = pv);
 }
 
 function drawFacade(c, ox, oy, shop, R, hooks) {
@@ -217,6 +116,9 @@ function drawFacade(c, ox, oy, shop, R, hooks) {
     c.fillStyle = `rgba(${R() < 0.5 ? '0,0,0' : '255,255,255'},${R() * 0.07})`;
     c.fillRect(R() * W, R() * 780, 6 + R() * 50, 2 + R() * 16);
   }
+  // fine plaster grain over everything (it also drives the normal map), coarser trowel marks on top
+  c.save(); c.globalCompositeOperation = 'multiply'; c.globalAlpha = 0.5; c.fillStyle = c.createPattern(plasterTile(), 'repeat'); c.fillRect(0, 0, W, H); c.restore();
+  for (let i = 0; i < 70; i++) { c.strokeStyle = `rgba(${R() < 0.5 ? '0,0,0' : '255,255,255'},${0.02 + R() * 0.05})`; c.lineWidth = 1 + R() * 2; const tx = R() * W, ty = R() * 780; c.beginPath(); c.moveTo(tx, ty); c.quadraticCurveTo(tx + 30 + R() * 40, ty + (R() - 0.5) * 20, tx + 60 + R() * 80, ty + (R() - 0.5) * 14); c.stroke(); }
   // pilasters + party-wall gap
   c.fillStyle = 'rgba(255,255,255,0.10)'; c.fillRect(0, 0, 28, 780); c.fillRect(W - 28, 0, 28, 780);
   c.fillStyle = 'rgba(0,0,0,0.38)'; c.fillRect(28, 0, 4, 780); c.fillRect(W - 32, 0, 4, 780);
@@ -387,6 +289,13 @@ function drawFacade(c, ox, oy, shop, R, hooks) {
   // signboard band (y 690..770)
   const lit = shop.lit;
   c.fillStyle = shop.band; c.fillRect(10, 692, W - 20, 78);
+  { // printed vinyl on sheet metal: sheen, panel joints, fixing screws, sun-fade, grime running from the top edge
+    const sg = c.createLinearGradient(0, 692, 0, 770); sg.addColorStop(0, 'rgba(255,255,255,0.2)'); sg.addColorStop(0.35, 'rgba(255,255,255,0)'); sg.addColorStop(1, 'rgba(0,0,0,0.28)');
+    c.fillStyle = sg; c.fillRect(10, 692, W - 20, 78);
+    c.save(); c.globalCompositeOperation = 'multiply'; c.globalAlpha = 0.55; c.fillStyle = c.createPattern(plasterTile(), 'repeat'); c.fillRect(10, 692, W - 20, 78); c.restore();
+    for (let px = 10 + 123; px < W - 20; px += 123) { c.fillStyle = 'rgba(0,0,0,0.3)'; c.fillRect(px, 692, 1.5, 78); c.fillStyle = 'rgba(255,255,255,0.16)'; c.fillRect(px + 1.5, 692, 1, 78); for (const sy of [700, 762]) { c.fillStyle = 'rgba(0,0,0,0.5)'; c.beginPath(); c.arc(px - 5, sy, 1.8, 0, 7); c.fill(); } }
+    for (let i = 0; i < 16; i++) { const gx = 12 + R() * (W - 26), gl2 = 14 + R() * 50, gg = c.createLinearGradient(0, 692, 0, 692 + gl2); gg.addColorStop(0, `rgba(16,12,10,${0.2 + R() * 0.25})`); gg.addColorStop(1, 'rgba(16,12,10,0)'); c.fillStyle = gg; c.fillRect(gx, 692, 2 + R() * 6, gl2); }
+  }
   if (!lit) { c.fillStyle = 'rgba(0,0,10,0.55)'; c.fillRect(10, 692, W - 20, 78); }
   c.strokeStyle = lit ? '#ffd24a' : '#6a5a30'; c.lineWidth = 3; c.strokeRect(15, 697, W - 30, 68);
   c.textBaseline = 'middle'; c.textAlign = 'center'; c.fillStyle = shop.ink;
@@ -394,8 +303,8 @@ function drawFacade(c, ox, oy, shop, R, hooks) {
   fit(c, shop.cn, cnW, 60); c.fillText(shop.cn, 30 + cnW / 2, 733);
   fit(c, shop.th, W - 80 - cnW, 44); c.fillText(shop.th, 50 + cnW + (W - 80 - cnW) / 2, 733);
 
-  // shop interior
-  drawShopInterior(c, shop, R);
+  // the shop mouth itself is cut out of the facade in city.js (a real recess, textured from the shop atlas)
+  c.fillStyle = '#07060a'; c.fillRect(34, 782, 444, 226);
 
   // light spilling from the shop + signboard up the wall, and a stray neon cast
   if (lit) {
@@ -939,5 +848,8 @@ export function buildTextures(renderer) {
     tower: buildTower(),
     sky: buildSky(),
     veh: buildVehicleAtlas(maxAniso),
+    chara: buildCharaAtlas(maxAniso),
+    people: buildPeopleAtlas(maxAniso),
+    shop: buildShopAtlas(maxAniso),
   };
 }

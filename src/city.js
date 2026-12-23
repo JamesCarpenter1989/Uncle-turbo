@@ -1,6 +1,7 @@
 // city.js — 200 m of Yaowarat Road, built once and merged into a few draw calls:
-//   city (facade atlas)   shophouses, pavements, kerbs, poles, cables, gate, stalls, shop props
-//   people (facade atlas) pedestrians, swayed / walked in the vertex shader
+//   city (facade atlas)   shophouses, pavements, kerbs, poles, cables, gate
+//   shop / props (shop atlas)  shop recesses + interiors, shutters, awnings; shop furniture, stalls, street clutter
+//   people (people atlas) pedestrians, walked / swayed and lit in the vertex shader (human.js)
 //   signs (sign atlas)    projecting neon signs, gate plaque, manholes, lane arrows
 //   glow / glowRoad       halos + fake wet-road streaks (streaks dim when real reflections are on)
 //   road paint, 3D towers, sky backdrop; the road itself lives in road.js
@@ -10,7 +11,7 @@
 import * as THREE from 'three';
 import { Batch, G, rng, pick, seg, rbox, tube, lathe } from './kit.js';
 import { SHOPS, KIND_LIGHT } from './textures.js';
-import { addPerson } from './parts.js';
+import { addPerson } from './human.js';
 import { buildRoad } from './road.js';
 
 export const STREET = {
@@ -31,9 +32,15 @@ export function buildCity(scene, tex, M) {
   const F = tex.facade, GL = tex.glow, SD = tex.sign.decals;
   // flat-coloured parts sample a grimy painted-surface tile (never a dead-flat colour); glowing parts stay clean
   const city = new Batch({ shade: 0.45, uv: F.grime, uvHot: F.white });
-  const props = new Batch({ shade: 0.45, uv: F.grime, uvHot: F.white });   // small street clutter: not drawn in the road reflection
-  const people = new Batch({ shade: 0.4, uv: F.white, anim: true });   // standing / sitting (sway)
-  const walkers = new Batch({ shade: 0.4, uv: F.white, anim: true });  // strolling: they roam the whole street, so never culled
+  const S = tex.shop.rects;
+  // shop atlas batches: `shopB` = shop recesses (back-wall pictures, side walls, shutters, awnings), `props` = small
+  // street clutter and shop furniture (not drawn in the road reflection)
+  const shopB = new Batch({ shade: 0.3, uv: S.grime, uvHot: S.white });
+  const props = new Batch({ shade: 0.45, uv: S.grime, uvHot: S.white });
+  const PT = tex.people.rects; // people have their own atlas (faces, skin, hair, clothes) and are lit in their vertex shader
+  const people = new Batch({ shade: 0, uv: PT.white, anim: true });   // standing / sitting (sway)
+  const walkers = new Batch({ shade: 0, uv: PT.white, anim: true });  // strolling: they roam the whole street, so never culled
+  people.T = walkers.T = PT;
   const signs = new Batch();
   const glow = new Batch(), glowRoad = new Batch();
   const lines = new Batch();
@@ -90,6 +97,7 @@ export function buildCity(scene, tex, M) {
     return order.pop();
   };
   let count = 0;
+  const shopList = []; // { kind, side, z, w }: where each shop is (debug + stage 1)
   for (const side of [-1, 1]) {
     let z = STREET.zStart;
     while (z > STREET.gateZ - 62) {
@@ -98,10 +106,39 @@ export function buildCity(scene, tex, M) {
       if (Math.abs(z - STREET.gateZ) < 9) h = Math.min(h, 11.8); // keep clear of the gate's roof
       const zc = z - w / 2, si = nextShop(), shop = SHOPS[si], r = F.rects[si];
       const face = [0, -side * HALF_PI, 0];
-      // front: one quad mapped to its facade in the atlas (brightness >1 lets lit windows bloom)
-      city.add(G.plane, { p: [side * 10, h / 2, zc], r: face, s: [w, h, 1], uv: r, bright: 1.0, shade: 0 });
-      // body: sides + roof, plain dark wall
-      city.add(G.box, { p: [side * (10.02 + depth / 2), h / 2, zc], s: [depth, h, w], uv: F.wall, bright: 0.4, shade: 0.5 });
+      // front: the facade picture from the atlas, cut round the shop mouth (upper floors, two tiled piers, the step)
+      const U0 = 34 / 512, U1 = 478 / 512, VT = 782 / 1024, VB = 1008 / 1024, DP = 1.5;
+      const oTop = h * (1 - VT), oBot = h * (1 - VB), ow = w * (U1 - U0), oh = oTop - oBot;
+      const piece = (ua, ub, va, vb) => city.add(G.plane, {
+        p: [side * 10, h * (1 - (va + vb) / 2), zc + side * w * ((ua + ub) / 2 - 0.5)], r: face, s: [(ub - ua) * w, (vb - va) * h, 1],
+        uv: [r[0] + (r[2] - r[0]) * ua, r[3] - (r[3] - r[1]) * vb, r[0] + (r[2] - r[0]) * ub, r[3] - (r[3] - r[1]) * va], bright: 1.0, shade: 0,
+      });
+      piece(0, 1, 0, VT); piece(0, U0, VT, 1); piece(U1, 1, VT, 1); piece(U0, U1, VB, 1);
+      // body: sides + roof, plain dark wall (it starts behind the shop, and comes forward above it)
+      city.add(G.box, { p: [side * (10.02 + DP + (depth - DP) / 2), h / 2, zc], s: [depth - DP, h, w], uv: F.wall, bright: 0.4, shade: 0.5 });
+      city.add(G.box, { p: [side * (10.02 + DP / 2), (oTop + h) / 2, zc], s: [DP, h - oTop, w], uv: F.wall, bright: 0.4, shade: 0.5 });
+      // --- the shop itself: a real recess 1.5 m deep, textured from the shop atlas ---------------
+      const kind = si === 9 ? 'diner' : shop.kind, sm = { y0: oBot, y1: oTop, ow, kind };
+      shopList.push({ kind, side, z: zc, w });
+      if (shop.lit) {
+        const lamp = KIND_LIGHT[shop.kind], lite = kind === 'mart' || kind === 'noodle' || kind === 'seafood' ? 0.9 : 1.0; // white-tiled shops are kept from blooming
+        shopB.add(G.plane, { p: [side * (10 + DP), (oTop + oBot) / 2, zc], r: face, s: [ow, oh, 1], uv: S.interior[kind], bright: lite, shade: 0 });
+        for (const sz of [-1, 1]) { // side walls: the outer part of the back-wall picture, folded round the corner
+          const cr = S.side[kind][sz === -side ? 'l' : 'r'], backAtU1 = sz < 0 ? side > 0 : side < 0;
+          shopB.add(G.plane, { p: [side * (10 + DP / 2), (oTop + oBot) / 2, zc + sz * ow / 2], r: [0, sz > 0 ? Math.PI : 0, 0], s: [DP, oh, 1], uv: backAtU1 ? [cr[2], cr[1], cr[0], cr[3]] : cr, bright: lite * 0.88, shade: 0 });
+        }
+        shopB.add(G.plane, { p: [side * (10 + DP / 2), oTop - 0.004, zc], r: [HALF_PI, 0, 0], s: [DP, ow, 1], uv: S.grime, color: 0xfff4e0, bright: 0.62, shade: 0 });
+        shopB.add(G.plane, { p: [side * (10 + DP / 2), oBot + 0.004, zc], r: FLAT, s: [DP, ow, 1], uv: S.floor, bright: 0.7, shade: 0 });
+        for (const lx of [0.45, 1.05]) shopB.add(rbox(0.07, 0.045, ow * 0.62, 0.015, 1), { p: [side * (10 + lx), oTop - 0.05, zc], color: lamp, bright: 3.0, shade: 0 });
+        // roller shutter pulled part-way down, in its guide channels
+        const sh = 0.22 + R() * 0.62, su = S.shutters[count % 2];
+        shopB.add(G.plane, { p: [side * 10.05, oTop - sh / 2, zc], r: face, s: [ow, sh, 1], uv: [su[0], su[3] - (su[3] - su[1]) * Math.min(1, sh / 2.6), su[2], su[3]], bright: 0.62, shade: 0 });
+        shopB.add(G.box, { p: [side * 10.05, oTop - sh, zc], s: [0.07, 0.07, ow], uv: S.steel, bright: 0.6 });
+      } else {
+        shopB.add(G.plane, { p: [side * 10.05, (oTop + oBot) / 2, zc], r: face, s: [ow, oh, 1], uv: S.shutters[count % 2], bright: 0.46, shade: 0 });
+        shopB.add(G.box, { p: [side * 10.04, oBot + 0.03, zc], s: [0.1, 0.06, ow], uv: S.steel, bright: 0.4 });
+      }
+      for (const sz of [-1, 1]) shopB.add(G.box, { p: [side * 10.04, (oTop + oBot) / 2, zc + sz * (ow / 2 - 0.02)], s: [0.09, oh, 0.05], uv: S.steel, bright: 0.45 });
       // --- real depth on the flat front -------------------------------------
       // party-wall pilaster, parapet coping, projecting signboard fascia (cut from the facade picture)
       city.add(G.box, { p: [side * 9.9, h / 2, z], s: [0.22, h, 0.36], uv: F.wall, bright: 0.62, shade: 0.4 });
@@ -148,11 +185,12 @@ export function buildCity(scene, tex, M) {
       // canvas awning over the pavement, on a steel frame
       if (shop.lit && R() < 0.45) {
         const ac = pick(R, [0x1f6a48, 0xb01a22, 0x1c4a9a, 0x8a7a5a, 0xd0a020]);
-        city.add(G.box, { p: [side * 9.0, 3.3, zc], r: [0, 0, side * 0.22], s: [2.0, 0.05, w - 0.3], color: ac, bright: 0.5 });
-        city.add(G.box, { p: [side * 8.03, 3.0, zc], s: [0.03, 0.24, w - 0.3], color: ac, bright: 0.42 }); // valance
-        for (const az of [-1, 1]) city.add(G.rod, { ...seg([side * 9.95, 2.7, zc + az * (w / 2 - 0.2)], [side * 8.06, 3.1, zc + az * (w / 2 - 0.2)], 0.04), color: 0x2a2a30 });
+        const ay = Math.max(3.3, oTop + 0.5);
+        shopB.add(G.box, { p: [side * 9.0, ay, zc], r: [0, 0, side * 0.22], s: [2.0, 0.05, w - 0.3], color: ac, bright: 0.62, uv: S.canvas });
+        shopB.add(G.box, { p: [side * 8.03, ay - 0.3, zc], s: [0.03, 0.24, w - 0.3], color: ac, bright: 0.5, uv: S.canvas }); // valance
+        for (const az of [-1, 1]) city.add(G.rod, { ...seg([side * 9.95, ay - 0.6, zc + az * (w / 2 - 0.2)], [side * 8.06, ay - 0.2, zc + az * (w / 2 - 0.2)], 0.04), color: 0x2a2a30 });
       }
-      if (z > STREET.gateZ - 4) shopProps(props, glowV, shop, side, zc, w, R, F);
+      if (z > STREET.gateZ - 4) shopProps(props, glowV, sm, side, zc, R, S);
       // shop light on the pavement and the kerb lane
       const light = KIND_LIGHT[shop.kind];
       if (light) {
@@ -289,7 +327,7 @@ export function buildCity(scene, tex, M) {
   glowH(0, -100, 15, 220, 0x8a2a90, 0.14, 'dot'); // sky glow on wet asphalt
 
   buildGate(city, signs, glowV, glowH, tex);
-  buildStreetLife(props, people, walkers, glowV, glowH, R, F);
+  buildStreetLife(props, people, walkers, glowV, glowH, R, S);
   buildTowers(towers, city, signs, glowV, R, tex);
 
   // -- assemble -------------------------------------------------------------
@@ -299,7 +337,9 @@ export function buildCity(scene, tex, M) {
   // behind the camera is culled. Layer 1 = main camera only (small props and
   // pedestrians are left out of the road-reflection pass).
   const cityMeshes = city.buildChunks(M.city, 'city');
-  const propMeshes = props.buildChunks(M.city, 'props');
+  const shopMeshes = shopB.buildChunks(M.shop, 'shop');
+  const propMeshes = props.buildChunks(M.shop, 'props');
+  const peopleSpots = people.spots;
   const peopleMeshes = people.buildChunks(M.people, 'people');
   const walkerMesh = walkers.build(M.people, 'walkers');
   walkerMesh.frustumCulled = false;
@@ -310,7 +350,7 @@ export function buildCity(scene, tex, M) {
   glowMesh.renderOrder = 2; glowRoadMesh.renderOrder = 2;
   whole.push(glowMesh, glowRoadMesh);
   for (const m of whole) m.frustumCulled = false;
-  for (const m of [...cityMeshes, ...propMeshes, ...peopleMeshes, walkerMesh, ...whole]) { m.matrixAutoUpdate = false; group.add(m); }
+  for (const m of [...cityMeshes, ...shopMeshes, ...propMeshes, ...peopleMeshes, walkerMesh, ...whole]) { m.matrixAutoUpdate = false; group.add(m); }
 
   // sky backdrop: a tall cylinder painted with the far skyline
   const sky = new THREE.Mesh(new THREE.CylinderGeometry(720, 720, 800, 40, 1, true), M.sky);
@@ -320,7 +360,7 @@ export function buildCity(scene, tex, M) {
 
   scene.add(group);
   return {
-    group, buildingCount: count, road,
+    group, buildingCount: count, road, shops: shopList, peopleSpots,
     /** Small props and pedestrians more than ~140 m ahead are lost in the haze: skip drawing them. */
     update(camZ) {
       for (const m of propMeshes) m.visible = camZ - (m.userData.k + 1) * 64 < 140;
@@ -329,7 +369,8 @@ export function buildCity(scene, tex, M) {
     /** lit = PBR city + real reflections (High / Ultra); otherwise the cheap unlit path. */
     setQuality({ lit, reflection, bufW, bufH }) {
       for (const m of cityMeshes) m.material = lit ? M.city : M.cityBasic;
-      for (const m of propMeshes) m.material = lit ? M.city : M.cityBasic;
+      for (const m of shopMeshes) m.material = lit ? M.shop : M.shopBasic;
+      for (const m of propMeshes) m.material = lit ? M.shop : M.shopBasic;
       road.setReflection(reflection, bufW, bufH);
       M.glowRoad.color.setScalar(M.glow.color.r * (reflection > 0 ? 0.38 : 1));
     },
@@ -339,60 +380,91 @@ export function buildCity(scene, tex, M) {
 // ---------------------------------------------------------------------------
 // Things standing in the shop mouths: counters, shelves, tanks, crates.
 // ---------------------------------------------------------------------------
-function shopProps(b, glowV, shop, side, zc, w, R, F) {
-  const k = shop.kind, x = side * 9.55, gl = { uv: F.gloss };
+function shopProps(b, glowV, sm, side, zc, R, S) {
+  const k = sm.kind, w = sm.ow, y0 = sm.y0, x = side * 9.55, gl = { uv: S.gloss };
+  const IN = (d) => side * (10 + d); // d metres inside the shop
+  const stool = (px, pz, col) => b.add(stoolGeo, { p: [px, 0.16, pz], color: col, bright: 0.8, uv: S.plastic });
   if (k === 'gold' || k === 'nest') {
-    // glass display counters on red plinths, trays of gold under strip lights
-    for (const dz of [-w * 0.24, w * 0.24]) {
-      const cw = w * 0.36;
-      b.add(rbox(0.5, 0.5, cw, 0.03, 1), { p: [x, 0.42, zc + dz], color: 0xa0101a, bright: 0.8, ...gl });
-      b.add(rbox(0.5, 0.36, cw, 0.02, 1), { p: [x, 0.86, zc + dz], color: 0xffd898, bright: 0.8, shade: 0.1, ...gl });
-      b.add(G.box, { p: [x, 1.05, zc + dz], s: [0.54, 0.03, cw + 0.04], color: 0xf2b422, bright: 1.3 });
-      for (let i = 0; i < 5; i++) b.add(G.box, { p: [x - side * 0.05, 0.92, zc + dz - cw * 0.4 + i * cw * 0.2], r: [0, 0, side * 0.5], s: [0.3, 0.02, cw * 0.14], color: k === 'gold' ? 0xffd040 : 0xfff6e0, bright: 2.2, shade: 0 });
-    }
-    // red pillars with gold caps + a hanging lantern
-    for (const dz of [-w * 0.45, w * 0.45]) {
-      b.add(G.cyl, { p: [side * 9.78, 1.6, zc + dz], s: [0.11, 3.2, 0.11], color: 0xc8141c, bright: 0.9, ...gl });
-      b.add(G.cyl, { p: [side * 9.78, 3.1, zc + dz], s: [0.15, 0.12, 0.15], color: 0xf2b422, bright: 1.2 });
+    // display counter across the mouth: lacquer plinth, glass case full of gold under a strip light, chrome frame
+    const cw = w * 0.6, cz = zc - w * 0.16;
+    b.add(rbox(0.52, 0.56, cw, 0.02, 1), { p: [IN(0.42), y0 + 0.28, cz], uv: S.lacquer, bright: 0.9 });
+    b.add(G.box, { p: [IN(0.42), y0 + 0.74, cz], s: [0.5, 0.34, cw], uv: k === 'gold' ? S.goldTray : S.glass, bright: k === 'gold' ? 1.25 : 1.0, shade: 0.1 });
+    for (const dy of [0.57, 0.92]) b.add(G.box, { p: [IN(0.42), y0 + dy, cz], s: [0.54, 0.03, cw + 0.04], uv: S.steel, bright: 0.95 });
+    for (let i = 0; i <= 3; i++) b.add(G.box, { p: [IN(0.16), y0 + 0.74, cz - cw / 2 + (i * cw) / 3], s: [0.025, 0.36, 0.025], uv: S.steel, bright: 0.9 });
+    b.add(G.box, { p: [IN(0.42), y0 + 0.96, cz], s: [0.3, 0.02, cw * 0.9], color: 0xfff2d0, bright: 2.6, shade: 0 });
+    if (k === 'nest') for (let i = 0; i < 5; i++) b.add(rbox(0.3, 0.2, 0.26, 0.02, 1), { p: [IN(0.4), y0 + 1.06 + (i % 2) * 0.2, cz - cw * 0.36 + i * cw * 0.16], r: [0, (R() - 0.5) * 0.4, 0], uv: S.lacquer, bright: 1.0 }); // gift boxes
+    else b.add(rbox(0.26, 0.2, 0.3, 0.03, 1), { p: [IN(0.4), y0 + 1.05, cz + cw * 0.3], uv: S.steel, bright: 0.9 }); // gold scale
+    for (let i = 0; i < 2; i++) stool(side * 9.55, cz - 0.5 + i * 0.9, 0xd0202a);
+    // red lacquer pillars with gold caps + a hanging lantern
+    for (const dz of [-w * 0.49, w * 0.49]) {
+      b.add(G.cyl, { p: [side * 9.8, 1.6, zc + dz], s: [0.11, 3.2, 0.11], uv: S.lacquer, bright: 0.9 });
+      b.add(G.cyl, { p: [side * 9.8, 3.1, zc + dz], s: [0.15, 0.12, 0.15], color: 0xf2b422, bright: 1.2, ...gl });
     }
     b.add(G.sph, { p: [side * 9.3, 2.75, zc], s: [0.2, 0.25, 0.2], color: 0xff3020, bright: 2.2, shade: 0.2 });
     b.add(G.box, { p: [side * 9.3, 3.1, zc], s: [0.02, 0.5, 0.02], color: 0x201010 });
     glowV(side * 9.3, 2.75, zc + 0.3, 1.3, 1.3, 0xff4020, 0.4);
   } else if (k === 'pharm' || k === 'tea') {
-    // open shelving with jars / tins, sacks and crates spilling onto the pavement
-    b.add(rbox(0.36, 1.9, w * 0.42, 0.02, 1), { p: [side * 9.76, 1.0, zc - w * 0.22], color: 0x6a3a14, bright: 0.75 });
-    for (let s = 0; s < 4; s++) {
-      b.add(G.box, { p: [side * 9.66, 0.3 + s * 0.48, zc - w * 0.22], s: [0.4, 0.035, w * 0.42], color: 0x8a5220, bright: 0.85 });
-      for (let j = 0; j < 5; j++) b.add(G.cyl6, { p: [side * 9.6, 0.43 + s * 0.48, zc - w * 0.4 + j * w * 0.09], s: [0.07, 0.22, 0.07], color: pick(R, k === 'tea' ? [0x1d5a3b, 0xb4121b, 0xd1a92a] : [0xffdf9a, 0xf0b860, 0xe8d8b0]), bright: 0.95, ...gl });
+    // a chest of drawers / shelving inside, jars and tins on it; sacks and crates spilling onto the pavement
+    const cw = w * 0.44, cz = zc - w * 0.24;
+    b.add(G.box, { p: [IN(0.5), y0 + 0.5, cz], s: [0.46, 1.0, cw], uv: k === 'pharm' ? S.drawers : S.wood, bright: 0.9 });
+    b.add(G.box, { p: [IN(0.5), y0 + 1.02, cz], s: [0.5, 0.04, cw + 0.04], uv: S.wood, bright: 1.0 });
+    for (let j = 0; j < 7; j++) {
+      const col = pick(R, k === 'tea' ? [0x1d6a43, 0xb4121b, 0xd1a92a, 0x24406a] : [0xffdf9a, 0xc8843a, 0xe8d8b0, 0x8a5a30]), jz = cz - cw * 0.42 + j * cw * 0.14;
+      b.add(G.cyl, { p: [IN(0.48), y0 + 1.17, jz], s: [0.075, 0.26, 0.075], color: col, bright: 1.0, ...gl });
+      b.add(G.cyl, { p: [IN(0.48), y0 + 1.315, jz], s: [0.06, 0.035, 0.06], color: k === 'tea' ? 0xd8c080 : 0xb0101a, bright: 0.9, ...gl });
     }
-    for (let j = 0; j < 3; j++) b.add(G.sph, { p: [side * (9.45 + R() * 0.2), 0.38, zc + w * 0.12 + j * 0.42], s: [0.24, 0.24, 0.2], color: pick(R, [0xb8a078, 0xa89068, 0xc8b088]), bright: 0.7 }); // sacks
-    b.add(rbox(0.5, 0.36, 0.42, 0.02, 1), { p: [side * 9.5, 0.34, zc + w * 0.42 - 0.3], color: 0x9a6a30, bright: 0.6 });
-    b.add(rbox(0.46, 0.32, 0.4, 0.02, 1), { p: [side * 9.52, 0.68, zc + w * 0.42 - 0.32], r: [0, 0.2, 0], color: 0x8a5a28, bright: 0.6 });
-  } else if (k === 'noodle' || k === 'seafood') {
-    // steel prep counter, steamer stack with steam, stock pot; fish tanks for seafood
-    b.add(rbox(0.6, 0.86, w * 0.4, 0.03, 1), { p: [x, 0.59, zc - w * 0.22], color: 0x9aa2aa, bright: 0.85, ...gl });
-    b.add(G.box, { p: [x, 1.04, zc - w * 0.22], s: [0.66, 0.04, w * 0.42], color: 0xd0d6dc, bright: 0.95, ...gl });
-    if (k === 'noodle') {
-      for (let s = 0; s < 3; s++) b.add(G.cyl, { p: [x, 1.14 + s * 0.15, zc - w * 0.32], s: [0.24, 0.14, 0.24], color: 0xc8a060, bright: 0.9 });
-      b.add(G.cone, { p: [x, 1.6, zc - w * 0.32], s: [0.25, 0.14, 0.25], color: 0xb89050, bright: 0.9 });
-      glowV(x, 1.9, zc - w * 0.32 + 0.3, 1.0, 1.4, 0xd0e0e8, 0.16);
-      b.add(G.cyl, { p: [x, 1.2, zc - w * 0.12], s: [0.2, 0.3, 0.2], color: 0x70787e, bright: 0.9, ...gl });
+    for (let j = 0; j < 4; j++) { // open sacks of dried goods
+      const sx = side * (9.42 + (j % 2) * 0.3), sz = zc + w * 0.08 + j * 0.36;
+      b.add(lathe([[0.16, 0], [0.24, 0.12], [0.25, 0.3], [0.2, 0.42], [0.21, 0.46]], 10), { p: [sx, 0.16, sz], uv: S.burlap, bright: 0.85 });
+      b.add(G.sph8, { p: [sx, 0.6, sz], s: [0.19, 0.06, 0.19], color: pick(R, [0x8a4a20, 0xc8a050, 0x5a3a20, 0xa03020, 0xd8c890]), bright: 0.8 });
+    }
+    b.add(G.box, { p: [side * 9.5, 0.34, zc + w * 0.45 - 0.3], s: [0.5, 0.36, 0.42], uv: S.wood, bright: 0.7 });
+    b.add(G.box, { p: [side * 9.52, 0.68, zc + w * 0.45 - 0.32], r: [0, 0.2, 0], s: [0.46, 0.32, 0.4], uv: S.wood, bright: 0.7 });
+    stool(side * 9.5, zc - w * 0.42, 0x2060d0);
+  } else if (k === 'noodle' || k === 'seafood' || k === 'diner') {
+    // brushed-steel prep counter out front: steamers under a cloud of steam, stock pot, glass cabinet
+    const cw = w * 0.42, cz = zc - w * 0.24;
+    b.add(G.box, { p: [x, 0.59, cz], s: [0.62, 0.86, cw], uv: S.steel, bright: 0.8 });
+    b.add(G.box, { p: [x, 1.04, cz], s: [0.68, 0.045, cw + 0.04], uv: S.steel, bright: 1.0 });
+    b.add(G.box, { p: [x, 0.3, cz], s: [0.64, 0.03, cw + 0.02], uv: S.steel, bright: 0.6 });
+    if (k !== 'seafood') {
+      for (let s2 = 0; s2 < 3; s2++) b.add(G.cyl, { p: [x, 1.14 + s2 * 0.15, cz - cw * 0.3], s: [0.24, 0.14, 0.24], uv: S.bamboo, bright: 0.95 });
+      b.add(G.cone, { p: [x, 1.6, cz - cw * 0.3], s: [0.25, 0.14, 0.25], uv: S.bamboo, bright: 0.95 });
+      glowV(x, 1.95, cz - cw * 0.3 + 0.3, 1.1, 1.6, 0xd0e0e8, 0.2);
+      b.add(G.cyl, { p: [x, 1.24, cz], s: [0.21, 0.36, 0.21], uv: S.steel, bright: 0.95 });
+      b.add(G.dome, { p: [x, 1.42, cz], s: [0.215, 0.07, 0.215], uv: S.steel, bright: 1.0 });
+      glowV(x, 1.75, cz + 0.3, 0.9, 1.2, 0xd0e0e8, 0.14);
+      b.add(G.box, { p: [x, 1.4, cz + cw * 0.33], s: [0.5, 0.66, cw * 0.3], uv: S.ducks, bright: 1.2, shade: 0.1 });
+      b.add(G.box, { p: [x, 1.75, cz + cw * 0.33], s: [0.54, 0.04, cw * 0.3 + 0.04], uv: S.steel, bright: 0.9 });
     } else {
-      for (const dz of [-0.34, -0.1]) {
-        b.add(rbox(0.5, 0.42, w * 0.2, 0.02, 1), { p: [x, 1.28, zc + dz * w], color: 0x39c6e8, bright: 1.5, shade: 0.1, ...gl });
-        b.add(G.box, { p: [x, 1.5, zc + dz * w], s: [0.54, 0.04, w * 0.2 + 0.04], color: 0x20242a });
+      for (const dz of [-0.3, 0.14]) {
+        b.add(G.box, { p: [x, 1.3, cz + dz * cw], s: [0.5, 0.46, cw * 0.42], uv: S.tank, bright: 1.35, shade: 0.1 });
+        b.add(G.box, { p: [x, 1.55, cz + dz * cw], s: [0.54, 0.04, cw * 0.42 + 0.04], color: 0x20242a });
       }
-      // crushed ice tray of fish out front
-      b.add(rbox(0.7, 0.12, 1.0, 0.03, 1), { p: [side * 9.2, 0.82, zc + w * 0.2], r: [0, 0, side * 0.2], color: 0xe8f4ff, bright: 1.1, ...gl });
-      b.add(G.box, { p: [side * 9.2, 0.45, zc + w * 0.2], s: [0.6, 0.6, 0.9], color: 0x1c5a9a, bright: 0.6 });
-      for (let j = 0; j < 5; j++) b.add(G.sph, { p: [side * (9.1 + R() * 0.2), 0.9, zc + w * 0.2 - 0.36 + j * 0.18], s: [0.18, 0.03, 0.05], color: pick(R, [0xff8a5a, 0xc8d0d8, 0xd85a4a]), bright: 0.9, ...gl });
+      // crushed-ice tray of fish out front, on a blue plastic tub
+      b.add(G.box, { p: [side * 9.15, 0.84, zc + w * 0.24], r: [0, 0, side * 0.2], s: [0.72, 0.1, 1.05], uv: S.ice, bright: 1.05 });
+      b.add(G.box, { p: [side * 9.2, 0.45, zc + w * 0.24], s: [0.6, 0.6, 0.9], uv: S.plastic, color: 0x1c5a9a, bright: 0.7 });
     }
-    // plastic stools stacked by the door
-    for (let s = 0; s < 4; s++) b.add(G.cyl, { p: [side * 9.5, 0.36 + s * 0.09, zc + w * 0.4], s: [0.17, 0.4, 0.17], taper: [0.8, 0.8], color: s % 2 ? 0xd0202a : 0x2060d0, bright: 0.7, ...gl });
+    // steel tables and plastic stools inside
+    for (const tz of [zc + w * 0.2, zc - w * 0.2]) {
+      b.add(G.box, { p: [IN(0.85), y0 + 0.74, tz], s: [0.7, 0.035, 0.7], uv: S.steel, bright: 0.95 });
+      for (const lx of [-0.3, 0.3]) for (const lz of [-0.3, 0.3]) b.add(G.box, { p: [IN(0.85) + lx, y0 + 0.37, tz + lz], s: [0.03, 0.74, 0.03], uv: S.steel, bright: 0.7 });
+      for (const [dx, dz] of [[-0.55, 0], [0, 0.55], [0, -0.55]]) b.add(stoolGeo, { p: [IN(0.85) + side * dx, y0, tz + dz], color: R() < 0.5 ? 0xd0202a : 0x2060d0, bright: 0.8, uv: S.plastic });
+    }
+    for (let s2 = 0; s2 < 4; s2++) b.add(stoolGeo, { p: [side * 9.5, 0.16 + s2 * 0.09, zc + w * 0.44], color: s2 % 2 ? 0xd0202a : 0x2060d0, bright: 0.75, uv: S.plastic });
+  } else if (k === 'mart') {
+    // gondola of products down the middle, an ice-cream freezer and stacked drinks crates by the door
+    b.add(G.box, { p: [IN(0.8), y0 + 0.68, zc - w * 0.05], s: [0.36, 1.36, w * 0.5], uv: S.shelf, bright: 1.0, shade: 0.1 });
+    b.add(G.box, { p: [side * 9.5, 0.6, zc - w * 0.3], s: [0.62, 0.86, 1.1], color: 0xf4f6f8, bright: 0.85, ...gl });
+    b.add(G.box, { p: [side * 9.5, 1.045, zc - w * 0.3], s: [0.58, 0.03, 1.04], uv: S.glass, bright: 1.1, shade: 0 });
+    b.add(G.box, { p: [side * 9.5, 0.75, zc - w * 0.3], s: [0.63, 0.2, 1.11], color: 0xd81c26, bright: 0.8, ...gl });
+    for (let j = 0; j < 4; j++) b.add(G.box, { p: [side * 9.55, 0.31 + j * 0.3, zc + w * 0.36], r: [0, (R() - 0.5) * 0.2, 0], s: [0.46, 0.29, 0.36], uv: S.crate, color: pick(R, [0xd81c26, 0x1c5ad8, 0xf0b81c, 0x0f8a4a]), bright: 0.7 });
+    b.add(G.box, { p: [side * 9.9, 1.3, zc + w * 0.49], s: [0.05, 1.1, 0.5], uv: S.poster, bright: 0.8 });
   } else {
-    // closed: bin bags, a stack of crates, a leaning bicycle frame of junk
-    for (let j = 0; j < 3; j++) b.add(G.sph, { p: [side * (9.5 + R() * 0.25), 0.36, zc - 0.6 + j * 0.5 + R() * 0.2], s: [0.28, 0.24 + R() * 0.1, 0.26], color: 0x101014, bright: 0.9, ...gl });
-    for (let j = 0; j < 3; j++) b.add(rbox(0.5, 0.3, 0.36, 0.02, 1), { p: [side * 9.6, 0.31 + j * 0.3, zc + w * 0.3], r: [0, (R() - 0.5) * 0.3, 0], color: pick(R, [0x2060a0, 0xa03020, 0xc0a030]), bright: 0.45 });
+    // closed: bin bags, a stack of crates, flattened cardboard against the shutter
+    for (let j = 0; j < 3; j++) b.add(G.sph, { p: [side * (9.5 + R() * 0.25), 0.36, zc - 0.6 + j * 0.5 + R() * 0.2], s: [0.28, 0.24 + R() * 0.1, 0.26], color: 0x16161a, bright: 0.9, ...gl });
+    for (let j = 0; j < 3; j++) b.add(G.box, { p: [side * 9.6, 0.31 + j * 0.3, zc + w * 0.3], r: [0, (R() - 0.5) * 0.3, 0], s: [0.5, 0.29, 0.36], uv: S.crate, color: pick(R, [0x2060a0, 0xa03020, 0xc0a030]), bright: 0.5 });
+    b.add(G.box, { p: [side * 9.88, 0.7, zc - w * 0.3], r: [0, 0, side * 0.12], s: [0.04, 1.0, 0.8], uv: S.wood, color: 0xd8b890, bright: 0.45 });
   }
 }
 
@@ -537,8 +609,8 @@ function addStall(b, people, glowV, glowH, x, z, R, F) {
   const canopy = pick(R, [0xd0202a, 0x1f5fd0, 0xe8b020, 0x1f8a48, 0xe85a9a]);
   const STEEL = 0x9aa2aa, gl = { uv: F.gloss };
   // cart: rounded steel body on bicycle wheels, push handle, shelf
-  b.add(rbox(1.8, 0.78, 0.9, 0.05, 2), { p: [x, 0.66, z], color: STEEL, bright: 0.8, ...gl });
-  b.add(rbox(1.94, 0.05, 1.02, 0.02, 1), { p: [x, 1.07, z], color: 0xd0d6dc, bright: 0.95, ...gl });
+  b.add(rbox(1.8, 0.78, 0.9, 0.05, 2), { p: [x, 0.66, z], uv: F.steel, bright: 0.8 });
+  b.add(rbox(1.94, 0.05, 1.02, 0.02, 1), { p: [x, 1.07, z], uv: F.steel, bright: 1.0 });
   b.add(G.box, { p: [x, 0.3, z], s: [1.7, 0.04, 0.8], color: 0x5a6068, bright: 0.7 });
   for (const sx of [-0.72, 0.72]) for (const sz of [-0.46, 0.46]) {
     b.add(G.torus, { p: [x + sx, 0.27, z + sz], s: 0.25, color: 0x0c0c0e, shade: 0.2 });
@@ -546,7 +618,7 @@ function addStall(b, people, glowV, glowH, x, z, R, F) {
   }
   b.add(tube([[x + 0.95, 0.9, z - 0.4], [x + 1.15, 1.0, z - 0.4], [x + 1.15, 1.0, z + 0.4], [x + 0.95, 0.9, z + 0.4]], 0.02, 5), { color: 0xc8ccd4, bright: 0.8 });
   // lit glass case: frame + shelves of food
-  b.add(rbox(1.1, 0.62, 0.72, 0.02, 1), { p: [x - 0.3, 1.41, z], color: 0xffe0a0, bright: 1.0, shade: 0.12, ...gl });
+  b.add(G.box, { p: [x - 0.3, 1.41, z], s: [1.1, 0.62, 0.72], uv: F.food, bright: 1.1, shade: 0.12 });
   for (const sx of [-0.85, 0.25]) for (const sz of [-0.36, 0.36]) b.add(G.box, { p: [x + sx, 1.41, z + sz], s: [0.035, 0.66, 0.035], color: 0x30343a });
   b.add(G.box, { p: [x - 0.3, 1.74, z], s: [1.16, 0.05, 0.78], color: 0x30343a });
   for (let i = 0; i < 6; i++) b.add(G.sph, { p: [x - 0.75 + i * 0.18, 1.2 + (i % 2) * 0.24, z + 0.3], s: [0.07, 0.05, 0.07], color: pick(R, [0xc26a22, 0xe8c060, 0xd04030, 0xf0e0c0, 0x7ab040]), bright: 1.3, shade: 0.1 });
@@ -572,8 +644,8 @@ function addStall(b, people, glowV, glowH, x, z, R, F) {
   b.add(G.box, { p: [ux, 1.6, uz - 0.3], s: [0.045, 3.1, 0.045], color: 0x9a9fa6, bright: 0.8 });
   b.add(G.cyl, { p: [ux, 0.24, uz - 0.3], s: [0.2, 0.16, 0.2], color: 0x6a6870, bright: 0.6 });
   const um = new THREE.ConeGeometry(1.85, 0.62, 8, 1, true);
-  b.add(um, { p: [ux, 3.02, uz], color: canopy, bright: 0.8, shade: 0.5, colorAt: (px, py, pz) => (Math.floor((Math.atan2(pz, px) / Math.PI + 1) * 4 + 0.5) % 2 ? canopy : 0xf0ece0) });
-  b.add(new THREE.ConeGeometry(1.83, 0.61, 8, 1, true).scale(-1, 1, 1), { p: [ux, 3.0, uz], color: canopy, bright: 0.95, shade: 0.2 }); // lit underside
+  b.add(um, { p: [ux, 3.02, uz], color: canopy, bright: 0.85, shade: 0.5, uv: F.canvas });
+  b.add(new THREE.ConeGeometry(1.83, 0.61, 8, 1, true).scale(-1, 1, 1), { p: [ux, 3.0, uz], color: canopy, bright: 1.0, shade: 0.2, uv: F.canvas }); // lit underside
   for (let i = 0; i < 8; i++) { const a = (i / 8) * Math.PI * 2 + Math.PI / 8; b.add(G.rod, { ...seg([ux, 3.28, uz], [ux + Math.cos(a) * 1.82, 2.72, uz + Math.sin(a) * 1.82], 0.02), color: 0x30343a }); }
   b.add(G.box, { p: [x - 0.3, 2.3, z + 0.3], s: [1.1, 0.045, 0.045], color: 0xf4fff8, bright: 3.4, shade: 0 });
   b.add(G.sph, { p: [ux, 2.5, uz + 0.5], s: 0.07, color: 0xfff2c8, bright: 6, shade: 0 });
@@ -581,14 +653,13 @@ function addStall(b, people, glowV, glowH, x, z, R, F) {
   glowH(x, z + 0.8, 5.5, 5.5, 0xffd890, 0.14, 'dot', 0.2);
   glowH(x, z + 5, 2.2, 9, 0xffd890, 0.14);
   // menu board hanging off the cart
-  b.add(rbox(0.9, 0.5, 0.04, 0.02, 1), { p: [x - 0.3, 0.72, z + 0.48], color: 0xfff6d0, bright: 1.1, shade: 0.1 });
-  for (let i = 0; i < 4; i++) b.add(G.box, { p: [x - 0.36 + (i % 2) * 0.1, 0.86 - i * 0.09, z + 0.505], s: [0.6 - (i % 2) * 0.2, 0.035, 0.01], color: 0xc1121a, bright: 1.0 });
+  b.add(G.box, { p: [x - 0.3, 0.72, z + 0.48], s: [0.9, 0.62, 0.04], uv: F.menu, bright: 1.1, shade: 0.1 });
   // ice chest + bucket
-  b.add(rbox(0.6, 0.42, 0.4, 0.05, 1), { p: [x + 0.9, 0.37, z + 0.75], color: 0xd02828, bright: 0.7, ...gl });
+  b.add(rbox(0.6, 0.42, 0.4, 0.05, 1), { p: [x + 0.9, 0.37, z + 0.75], color: 0xd02828, bright: 0.7, uv: F.plastic });
   b.add(rbox(0.62, 0.07, 0.42, 0.03, 1), { p: [x + 0.9, 0.61, z + 0.75], color: 0xf0f0f0, bright: 0.75, ...gl });
   // folding steel tables + plastic stools, bowls, condiment caddy, tissue box
   for (const [tx, tz] of [[x - 0.15, z - 2.3], [x + 0.1, z - 3.9]]) {
-    b.add(rbox(0.86, 0.035, 0.86, 0.015, 1), { p: [tx, 0.9, tz], color: 0xc0c6cc, bright: 0.9, ...gl });
+    b.add(G.box, { p: [tx, 0.9, tz], s: [0.86, 0.035, 0.86], uv: F.steel, bright: 0.95 });
     for (const lx of [-0.36, 0.36]) for (const lz of [-0.36, 0.36]) b.add(G.box, { p: [tx + lx, 0.52, tz + lz], s: [0.03, 0.74, 0.03], color: 0x70767c, bright: 0.8 });
     for (let i = 0; i < 2; i++) {
       const bx = tx - 0.2 + i * 0.4, bz = tz + (i ? 0.15 : -0.12);
@@ -598,14 +669,15 @@ function addStall(b, people, glowV, glowH, x, z, R, F) {
     for (let i = 0; i < 3; i++) b.add(G.cyl6, { p: [tx - 0.08 + i * 0.07, 0.99, tz - 0.3], s: [0.025, 0.14, 0.025], color: [0xc03020, 0x403010, 0xe8e0d0][i], bright: 0.9, ...gl });
     const stools = [[-0.66, 0], [0.66, 0], [0, 0.68], [0, -0.68]];
     stools.forEach(([sx, sz], i) => {
-      b.add(stoolGeo, { p: [tx + sx, 0.16, tz + sz], color: (i + (tz > z - 3 ? 0 : 1)) % 2 ? 0xd0202a : 0x2060d0, bright: 0.78, ...gl });
+      b.add(stoolGeo, { p: [tx + sx, 0.16, tz + sz], color: (i + (tz > z - 3 ? 0 : 1)) % 2 ? 0xd0202a : 0x2060d0, bright: 0.78, uv: F.plastic });
       if (R() < 0.6) addPerson(people, tx + sx, tz + sz, Math.atan2(sx, sz), R, { sit: true, y: 0.16 + 0.0, anim: [tx + sx, tz + sz, R() * 6.28, 0] });
     });
   }
-  addPerson(people, x + 0.1, z - 0.8, Math.PI, R, { shirt: 0xf0f0f0, pose: 'down', hat: 'cap', hatColor: 0xf0f0f0, anim: [x + 0.1, z - 0.8, R() * 6.28, 0] }); // vendor behind the cart
+  addPerson(people, x + 0.1, z - 0.8, Math.PI, R, { apron: true, pose: 'down', hat: R() < 0.6 ? 'cap' : null, hatColor: 0xf0f0f0, legs: 'long', anim: [x + 0.1, z - 0.8, R() * 6.28, 0] }); // vendor behind the cart
 }
 
 function buildStreetLife(b, people, walkers, glowV, glowH, R, F) {
+  people.spots = []; // where the standing pedestrians are (debug close-ups)
   // night-market stalls: on the pavements and parked in the kerb lane
   for (const [x, z] of [[-8.6, -14], [8.5, -38], [6.2, -74], [-8.6, -100], [8.5, -122], [-6.3, -158], [8.5, -176], [-8.6, -44]]) {
     addStall(b, people, glowV, glowH, x, z, R, F);
@@ -615,8 +687,9 @@ function buildStreetLife(b, people, walkers, glowV, glowH, R, F) {
     const side = i % 2 ? 1 : -1, x = side * (7.75 + R() * 1.9), z = 14 - R() * 212;
     if (i % 5 < 2) {
       const dir = R() < 0.5 ? 1 : -1, sp = 0.9 + R() * 0.6;
-      addPerson(walkers, x, z, dir > 0 ? 0 : Math.PI, R, { stride: 0, anim: [x, z, R() * 6.28, dir * sp] });
+      addPerson(walkers, x, z, dir > 0 ? 0 : Math.PI, R, { pose: R() < 0.3 ? 'bag' : 'down', anim: [x, z, R() * 6.28, dir * sp] });
     } else {
+      people.spots.push([x, z]);
       addPerson(people, x, z, R() * 6.28, R, { anim: [x, z, R() * 6.28, 0] });
       if (R() < 0.5) { const a = R() * 6.28; addPerson(people, x + Math.cos(a) * 0.7, z + Math.sin(a) * 0.7, Math.atan2(-Math.cos(a), -Math.sin(a)) + Math.PI, R, { anim: [x + Math.cos(a) * 0.7, z + Math.sin(a) * 0.7, R() * 6.28, 0] }); }
     }
@@ -639,7 +712,7 @@ function buildStreetLife(b, people, walkers, glowV, glowH, R, F) {
         b.add(G.box, { p: [x - s0 * 0.42, 1.2, bz - c0 * 0.42], r: [0, 0.35 * side, 0], s: [0.6, 0.03, 0.03], color: 0x30303a });
       }
     } else if (i % 4 === 1) { // green wheelie bin + bags
-      b.add(rbox(0.5, 0.9, 0.5, 0.05, 1), { p: [side * 7.8, 0.62, z], color: 0x1f7a38, bright: 0.5, uv: F.gloss });
+      b.add(rbox(0.5, 0.9, 0.5, 0.05, 1), { p: [side * 7.8, 0.62, z], color: 0x1f7a38, bright: 0.55, uv: F.plastic });
       b.add(rbox(0.54, 0.07, 0.54, 0.03, 1), { p: [side * 7.8, 1.1, z], color: 0x18602c, bright: 0.5 });
       b.add(G.sph, { p: [side * 7.8, 0.4, z + 0.55], s: [0.26, 0.24, 0.26], color: 0x101014, bright: 0.9, uv: F.gloss });
     } else if (i % 4 === 2) { // big ceramic plant pot

@@ -4,10 +4,12 @@
 //   texture  sRGB albedo. Flat parts sample the white swatch and take their colour
 //            from vertex colours; body shells sample a greyscale "skin" (panel lines,
 //            rivets, grime towards the sills) that multiplies the vertex colour.
+//   The pedestrian tiles (chartex.js) are repeated here at 96 px for passengers.
 //   detail   linear: RG = tangent-space normal (orange peel, hammered panels, rivets,
 //            seams, pressed ribs), B = roughness multiplier (0.5 = x1; grime is rougher).
 import { rng, pick } from './kit.js';
 import { mk, toTex, dataTex, heightToNormal, uvRect, fit, neonText, FONT } from './textures.js';
+import { paintPeopleTiles } from './chartex.js';
 
 const PINK = '#ff2e9a', CYAN = '#2ff3ff', GREEN = '#3dff8a';
 
@@ -131,101 +133,24 @@ export function buildVehicleAtlas(maxAniso) {
     rect('tuft', x, y, w, h, 3);
   }
 
-  // ---- Somchai's tattoo sleeve (skin tone baked in; wraps round the arm) ------
-  const SKIN = '#b97a50';
+  // ---- passengers: the pedestrian tiles (faces, skin, hair, clothes) at 96 px, for people riding in vehicles ----
+  D.people = paintPeopleTiles(c, 784, 400, 96, 10, rng(99), S, S);
+  // ---- bus seat: blue vinyl with stitched panels, scuffed, a grab handle moulded into the top ----
   {
-    const x = 520, y = 400, w = 256, h = 512;
+    const x = 520, y = 400, w = 256, h = 256;
     c.save(); c.beginPath(); c.rect(x, y, w, h); c.clip();
-    c.fillStyle = SKIN; c.fillRect(x, y, w, h);
-    const ink = 'rgba(18,48,62,0.9)';
-    c.strokeStyle = ink; c.fillStyle = ink; c.lineWidth = 5; c.lineCap = 'round';
-    // repeating motifs: tiger stripes, scales, wave bands, script lines
-    for (let k = 0; k < 2; k++) {
-      const ox = x + k * 128;
-      for (let i = 0; i < 6; i++) { // tiger stripes (upper arm)
-        const yy = y + 20 + i * 26;
-        c.beginPath(); c.moveTo(ox + 8, yy); c.quadraticCurveTo(ox + 60, yy + 22, ox + 118, yy - 6); c.quadraticCurveTo(ox + 60, yy + 6, ox + 8, yy); c.fill();
-      }
-      c.lineWidth = 4;
-      for (let j = 0; j < 5; j++) for (let i = 0; i < 4; i++) { // koi scales
-        c.beginPath(); c.arc(ox + 16 + i * 32 + (j % 2 ? 16 : 0), y + 200 + j * 20, 15, Math.PI, 0); c.stroke();
-      }
-      c.fillRect(ox, y + 180, 128, 7); c.fillRect(ox, y + 304, 128, 7);
-      for (let i = 0; i < 5; i++) { // sak-yant style script rows
-        c.font = FONT(19, 700); c.textAlign = 'center';
-        c.fillText('อุนาโลม', ox + 64, y + 334 + i * 24);
-      }
-      c.lineWidth = 5;
-      for (let i = 0; i < 3; i++) { // wrist bands
-        c.beginPath(); c.moveTo(ox, y + 462 + i * 14); c.lineTo(ox + 128, y + 462 + i * 14); c.stroke();
-      }
-    }
-    // soft skin shading so it is not flat
-    const g = c.createLinearGradient(x, 0, x + w, 0);
-    g.addColorStop(0, 'rgba(60,20,10,0.25)'); g.addColorStop(0.3, 'rgba(255,220,180,0.12)'); g.addColorStop(0.6, 'rgba(60,20,10,0.2)'); g.addColorStop(1, 'rgba(60,20,10,0.25)');
+    const g = c.createLinearGradient(0, y, 0, y + h); g.addColorStop(0, '#e6e6e6'); g.addColorStop(1, '#b8b8b8');
     c.fillStyle = g; c.fillRect(x, y, w, h);
-    c.restore();
-    rect('sleeve', x, y, w, h, 2);
-  }
-  // back / shoulder piece: twin tigers + yantra, on skin
-  {
-    const x = 784, y = 400, w = 256, h = 256;
-    c.save(); c.beginPath(); c.rect(x, y, w, h); c.clip();
-    c.fillStyle = SKIN; c.fillRect(x, y, w, h);
-    const ink = 'rgba(18,48,62,0.92)';
-    c.strokeStyle = ink; c.fillStyle = ink; c.lineWidth = 4; c.lineCap = 'round';
-    // nine-spire yantra
-    for (let i = -2; i <= 2; i++) {
-      const bx = x + 128 + i * 34, hh = 96 - Math.abs(i) * 16;
-      c.beginPath(); c.moveTo(bx - 13, y + 150); c.lineTo(bx, y + 150 - hh); c.lineTo(bx + 13, y + 150); c.stroke();
-      c.beginPath(); c.arc(bx, y + 150 - hh - 8, 5, 0, 7); c.stroke();
+    for (let i = 0; i < 2600; i++) { c.fillStyle = `rgba(${R() < 0.5 ? '0,0,0' : '255,255,255'},${0.04 + R() * 0.08})`; c.fillRect(x + R() * w, y + R() * h, 1.5, 1.5); }
+    for (const px of [0, 128]) { // two seat backs side by side
+      c.strokeStyle = 'rgba(0,0,0,0.5)'; c.lineWidth = 3; rr(c, x + px + 8, y + 10, 112, 236, 16); c.stroke();
+      c.strokeStyle = 'rgba(255,255,255,0.5)'; c.lineWidth = 1.2; c.setLineDash([5, 4]); rr(c, x + px + 16, y + 44, 96, 196, 10); c.stroke(); c.setLineDash([]);
+      for (let k = 0; k < 4; k++) { c.fillStyle = 'rgba(0,0,0,0.14)'; c.fillRect(x + px + 18, y + 86 + k * 40, 92, 3); }
+      c.fillStyle = 'rgba(20,20,24,0.85)'; rr(c, x + px + 36, y + 16, 56, 16, 8); c.fill();
     }
-    c.font = FONT(17, 700);
-    for (let j = 0; j < 4; j++) c.fillText('ลุงเทอร์โบ มหานิยม', x + 128, y + 170 + j * 21);
-    for (const s of [-1, 1]) for (let i = 0; i < 5; i++) { // tiger stripes on the shoulders
-      const yy = y + 24 + i * 22, sx = x + 128 + s * 112;
-      c.beginPath(); c.moveTo(sx, yy); c.quadraticCurveTo(sx - s * 36, yy + 14, sx - s * 64, yy - 4); c.quadraticCurveTo(sx - s * 36, yy + 4, sx, yy); c.fill();
-    }
+    for (let i = 0; i < 14; i++) { const bx = x + R() * w, by = y + R() * h, br = 10 + R() * 30, g2 = c.createRadialGradient(bx, by, 0, bx, by, br); g2.addColorStop(0, `rgba(0,0,0,${0.08 + R() * 0.12})`); g2.addColorStop(1, 'rgba(0,0,0,0)'); c.fillStyle = g2; c.fillRect(bx - br, by - br, br * 2, br * 2); }
     c.restore();
-    rect('backTat', x, y, w, h, 2);
-  }
-
-  // ---- bus windows: fluorescent-lit interior with seats + passengers --------
-  {
-    const x = 1050, y = 400, w = 256, h = 256;
-    c.save(); c.beginPath(); c.rect(x, y, w, h); c.clip();
-    c.fillStyle = '#c9ebe0'; c.fillRect(x, y, w, h);
-    const g = c.createLinearGradient(0, y, 0, y + h); g.addColorStop(0, 'rgba(255,255,255,0.9)'); g.addColorStop(0.2, 'rgba(255,255,255,0)'); g.addColorStop(1, 'rgba(20,60,60,0.45)');
-    c.fillStyle = g; c.fillRect(x, y, w, h);
-    c.fillStyle = '#f8fff8'; c.fillRect(x, y + 6, w, 9); // tube light
-    c.fillStyle = '#b8c8c0'; c.fillRect(x, y + 40, w, 5); // grab bar
-    for (let i = 0; i < 4; i++) { c.strokeStyle = '#d0d8d4'; c.lineWidth = 3; c.beginPath(); c.arc(x + 30 + i * 64, y + 58, 9, 0, 7); c.stroke(); } // hand loops
-    for (let i = 0; i < 2; i++) { // seat backs + heads
-      const sx = x + 24 + i * 124;
-      c.fillStyle = '#2a5a8a'; rr(c, sx, y + 150, 86, 120, 12); c.fill();
-      if (i === 0 || R() < 0.8) {
-        c.fillStyle = '#20160f'; c.beginPath(); c.arc(sx + 46, y + 122, 26, 0, 7); c.fill();
-        c.fillStyle = pick(R, ['#c23a3a', '#e8e2d4', '#3a6ac2']); rr(c, sx + 6, y + 150, 80, 110, 20); c.fill();
-      }
-    }
-    c.fillStyle = 'rgba(0,10,10,0.25)'; c.fillRect(x, y + 128, w, 3); // sliding-pane bar
-    c.restore();
-    rect('busWin', x, y, w, h, 2);
-  }
-  {
-    const x = 1310, y = 400, w = 512, h = 256; // rear window: aisle view
-    c.save(); c.beginPath(); c.rect(x, y, w, h); c.clip();
-    c.fillStyle = '#bfe4d8'; c.fillRect(x, y, w, h);
-    c.fillStyle = '#f8fff8'; c.fillRect(x + 60, y + 8, 392, 10);
-    for (let i = 0; i < 7; i++) {
-      const hx = x + 40 + i * 70 + R() * 14;
-      c.fillStyle = '#1c140e'; c.beginPath(); c.arc(hx, y + 150 + R() * 20, 24, 0, 7); c.fill();
-      c.fillStyle = pick(R, ['#8a2a2a', '#b8b0a0', '#2a4a8a', '#3a7a5a']); rr(c, hx - 36, y + 176, 72, 90, 18); c.fill();
-    }
-    const g = c.createLinearGradient(0, y, 0, y + h); g.addColorStop(0, 'rgba(255,255,255,0.3)'); g.addColorStop(1, 'rgba(0,30,30,0.5)');
-    c.fillStyle = g; c.fillRect(x, y, w, h);
-    c.restore();
-    rect('busRear', x, y, w, h, 2);
+    rect('busSeat', x, y, w, h, 2);
   }
 
   // ---- tiger-stripe paint panels (player blue/pink, rival green/yellow) -----
@@ -334,6 +259,8 @@ export function buildVehicleAtlas(maxAniso) {
   relief('tuft', 0, 400, 512, 512, 0.8); relief('chequer', 930, 920, 256, 256, 0.9); relief('tread', 1470, 1170, 256, 64, 0.9);
   relief('grille', 1200, 1170, 256, 128, 0.9); relief('lenses', 520, 920, 400, 128, 0.35);
   relief('plates', 0, 80, 776, 128, 0.3); relief('door', 1200, 920, 256, 128, 0.12);
+  relief('people', 784, 400, 960, 192, 0.3); relief('busSeat', 520, 400, 256, 256, 0.6);
+  r.fillStyle = '#b4b4b4'; r.fillRect(784, 400, 960, 192);
   r.fillStyle = '#5a5a5a'; r.fillRect(520, 920, 400, 128);          // lenses: glossy
   r.fillStyle = '#a8a8a8'; r.fillRect(0, 400, 512, 512);            // vinyl: a little duller in the seams
   const P = { c, h, r, R };
@@ -368,12 +295,12 @@ function paintSkin(P, D, S, key, x, y, w, hh, o) {
   }
   // orange peel (fine) + a few broad shallow dents
   const peel = c.createImageData(64, 64), [pv, pc] = mk(64, 64);
-  for (let i = 0; i < 4096; i++) { const v = 128 + (R() - 0.5) * (o.bus ? 46 : 30); peel.data[i * 4] = peel.data[i * 4 + 1] = peel.data[i * 4 + 2] = v; peel.data[i * 4 + 3] = 255; }
+  for (let i = 0; i < 4096; i++) { const v = 128 + (R() - 0.5) * (o.bus ? 32 : 30); peel.data[i * 4] = peel.data[i * 4 + 1] = peel.data[i * 4 + 2] = v; peel.data[i * 4 + 3] = 255; }
   pc.putImageData(peel, 0, 0);
   h.save(); h.globalAlpha = 0.5; h.translate(x, y); h.scale(1.5, 1.5); h.fillStyle = h.createPattern(pv, 'repeat'); h.fillRect(-4, -4, w / 1.5 + 8, hh / 1.5 + 8); h.restore();
   for (let i = 0; i < (o.bus ? 16 : 5); i++) {
     const bx = x + R() * w, by = y + hh * (0.25 + R() * 0.7), br = 16 + R() * 40;
-    const g = h.createRadialGradient(bx, by, 0, bx, by, br); g.addColorStop(0, 'rgba(70,70,70,0.5)'); g.addColorStop(1, 'rgba(128,128,128,0)');
+    const g = h.createRadialGradient(bx, by, 0, bx, by, br); g.addColorStop(0, `rgba(70,70,70,${o.bus ? 0.34 : 0.5})`); g.addColorStop(1, 'rgba(128,128,128,0)');
     h.fillStyle = g; h.fillRect(bx - br, by - br, br * 2, br * 2);
   }
   const seam = (x0, y0, x1, y1, lw = 2) => {
@@ -399,7 +326,7 @@ function paintSkin(P, D, S, key, x, y, w, hh, o) {
     const y0 = Y(1.06), y1 = Y(0.16);
     for (let i = 0; i < 5200; i++) {
       const bx = x + R() * w, by = y0 + R() * (y1 - y0), br = 3 + R() * 4.5;
-      const g = h.createRadialGradient(bx, by, 0, bx, by, br); g.addColorStop(0, 'rgba(60,60,60,0.4)'); g.addColorStop(0.7, 'rgba(146,146,146,0.2)'); g.addColorStop(1, 'rgba(128,128,128,0)');
+      const g = h.createRadialGradient(bx, by, 0, bx, by, br); g.addColorStop(0, 'rgba(74,74,74,0.26)'); g.addColorStop(0.7, 'rgba(142,142,142,0.13)'); g.addColorStop(1, 'rgba(128,128,128,0)');
       h.fillStyle = g; h.fillRect(bx - br, by - br, br * 2, br * 2);
     }
     for (let i = 0; i < 1400; i++) { c.fillStyle = `rgba(${R() < 0.5 ? '0,0,0' : '255,255,255'},${0.02 + R() * 0.035})`; c.beginPath(); c.arc(x + R() * w, y0 + R() * (y1 - y0), 2 + R() * 3, 0, 7); c.fill(); }

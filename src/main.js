@@ -28,6 +28,8 @@
 //   vehtex.js     vehicle atlas: albedo + detail (normal / roughness) map
 //   probe.js      environment probes of the real street (fixed + live on Ultra)
 //   road.js       wet road: planar reflection (High/Ultra) or plain (Low)
+//   roster.js     STAGE 5: the five rivals (liveries, drivers, personalities, taunts), the difficulty table
+//   rivals.js     STAGE 5: the rival tuk-tuks: models, the AI, contact with the player, the standings (RIVAL = its tuning)
 //   input.js      touch (two thumbs) / keyboard / gamepad
 //   post.js       MSAA scene target, bloom, tone mapping, grain, quality tiers
 import * as THREE from 'three';
@@ -48,6 +50,8 @@ import { loadSettings, store } from './settings.js';
 import { createHud } from './hud.js';
 import { createYaba, YABA } from './yaba.js';
 import { createScore, RULES } from './score.js';
+import { createRivals, RIVAL } from './rivals.js';
+import { PLAYER, DIFFICULTY } from './roster.js';
 
 const $ = (id) => document.getElementById(id);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -118,17 +122,20 @@ async function boot() {
   // ---- physics: colliders per chunk of the route (made as the tuk-tuk nears them), the tuk-tuk, traffic, scatter props ----
   // loc = which road the tuk-tuk is on right now (path, metres along it, offset from its centre line, its direction)
   const loc = track.locate(track.start.x, track.start.z, 0, null, {});
+  const yaba = createYaba(scene, track, traffic, player);
+  // stage 5: the rivals. Kinematic, like the traffic: physics.js follows them with boxes, the traffic's drivers see them as they see the player.
+  const rivals = createRivals(scene, tex, M, track, traffic, yaba, settings);
+  traffic.rivals = rivals.list;
   const phys = createPhysics(RAPIER, {
-    chunks: city.physics.chunks, props: city.physics.props, traffic: traffic.list, start: track.start,
+    chunks: city.physics.chunks, props: city.physics.props, traffic: [...traffic.list, ...rivals.bodies], start: track.start,
     roadHeading: (x, z, h) => track.roadHeading(x, z, h, loc.path),
     recoverSpot: (x, z, h) => track.recoverSpot(x, z, h, loc.path),
-    onStep: (h) => traffic.step(h), // the drivers move in the physics' own fixed steps (what is drawn is the blend, like the tuk-tuk)
+    onStep: (h) => { traffic.step(h); rivals.step(h, phys.ctrl, _pl, game); }, // the drivers (and the rivals) move in the physics' own fixed steps (what is drawn is the blend, like the tuk-tuk)
   });
   const ctrl = phys.ctrl;
   const input = createInput(window, { settings, pad: $('steerPad'), buttons: { gas: $('btnGas'), brake: $('btnBrake'), drift: $('btnDrift'), yaba: $('btnYaba') } });
-  const yaba = createYaba(scene, track, traffic, player);
-  const score = createScore(track, traffic);
-  const hud = createHud({ track, traffic, settings, yaba, score });
+  const score = createScore(track, traffic, rivals);
+  const hud = createHud({ track, traffic, settings, yaba, score, rivals });
   /** Haptics, where the phone has them and the player wants them. (Browsers may refuse: never let that throw.) */
   const buzz = (pattern) => { if (!settings.vibrate) return; try { if (navigator.vibrate) navigator.vibrate(pattern); } catch (e) { /* refused */ } };
   // free the WASM world when the page goes away (and start clean if the browser brings the page back from its cache)
@@ -180,11 +187,12 @@ async function boot() {
 
   // ---- race / free drive -----------------------------------------------------------------------
   // menu -> countdown (3-2-1-ไป!) -> racing -> finished (time, race again) ; or free (no clock, no finish)
-  const game = { state: 'menu', mode: 'race', time: 0, cp: 0, prevS: null, progress: 0, count: 0, best: null, bestScore: 0, bestFree: 0, lost: 0, finishedAt: 0, paused: false, result: null };
+  const game = { state: 'menu', mode: 'race', time: 0, cp: 0, prevS: null, progress: 0, count: 0, best: null, bestScore: 0, bestFree: 0, lost: 0, finishedAt: 0, paused: false, result: null, pos: 0, bestPos: 0 };
   { const b = parseFloat(store.get('ut-best-yaowarat-v1')); if (b > 0) game.best = b;
     const sc = parseInt(store.get('ut-bestscore-yaowarat-v1'), 10); if (sc > 0) game.bestScore = sc;
-    const sf = parseInt(store.get('ut-bestscore-free-v1'), 10); if (sf > 0) game.bestFree = sf; }
-  hud.records(game.best, game.bestScore, game.bestFree);
+    const sf = parseInt(store.get('ut-bestscore-free-v1'), 10); if (sf > 0) game.bestFree = sf;
+    const bp = parseInt(store.get('ut-bestpos-yaowarat-v1'), 10); if (bp >= 1 && bp <= 6) game.bestPos = bp; }
+  hud.records(game.best, game.bestScore, game.bestFree, game.bestPos);
   const startEl = $('start'), countEl = $('count');
   const events = []; // this frame's score / pickup / crash events (score.js, yaba.js) -> HUD, sound, haptics
   let started = false, tracks = [], trackTried = false;
@@ -192,7 +200,7 @@ async function boot() {
   fetch('assets/music/tracks.json').then((r) => (r.ok ? r.json() : [])).then((l) => { if (Array.isArray(l)) tracks = debug.tracks = l; }).catch(() => {});
   /** FREE DRIVE has no finish: its best score is kept whenever the drive ends (menu, restart, pause, leaving the page). */
   const keepFree = () => {
-    if (game.mode === 'free' && score.points > game.bestFree) { game.bestFree = score.points; store.set('ut-bestscore-free-v1', game.bestFree); hud.records(game.best, game.bestScore, game.bestFree); }
+    if (game.mode === 'free' && score.points > game.bestFree) { game.bestFree = score.points; store.set('ut-bestscore-free-v1', game.bestFree); hud.records(game.best, game.bestScore, game.bestFree, game.bestPos); }
   };
   const goFullscreen = () => {
     // Fullscreen + landscape lock where the browser allows it (Android Chrome does; iOS refuses).
@@ -209,9 +217,11 @@ async function boot() {
   const toStart = () => {
     const st = track.start;
     traffic.reset(game.mode, track.sStart);
+    rivals.reset(game.mode); // (before the physics: their boxes are put on the grid with everything else)
     phys.reset(st.x, st.z, st.heading);
     track.locate(st.x, st.z, st.heading, null, loc);
     game.time = 0; game.cp = 0; game.prevS = track.mainS(loc); game.progress = 0; game.lost = 0;
+    game.pos = game.mode === 'race' ? 4 : 0; pos.shown = game.pos; pos.cand = game.pos; pos.t = 0;
     cam.snap = true;
     if (probes.live) probes.snap(st.x, st.z);
     yaba.reset(game.mode); score.reset(game.mode); hud.reset(game.mode); events.length = 0;
@@ -231,19 +241,27 @@ async function boot() {
     document.body.classList.toggle('free', mode === 'free');
     goFullscreen();
     toStart();
-    if (mode === 'race') { game.state = 'countdown'; game.count = 0; ctrl.active = false; }
-    else { game.state = 'free'; ctrl.active = true; countEl.classList.remove('show'); }
+    if (mode === 'race') {
+      // the grid card first (longer the first time), then 3-2-1
+      game.state = 'countdown'; game.count = -(gridSeen ? 1.3 : 2.6); gridSeen = true; ctrl.active = false; shownCount = ''; countEl.classList.remove('show');
+      const order = rivals.list.map((r) => ({ def: r.def, n: r.grid })); order.push({ def: PLAYER, n: 4, you: true });
+      hud.grid(order.sort((a, b) => a.n - b.n));
+    }
+    else { game.state = 'free'; ctrl.active = true; countEl.classList.remove('show'); hud.gridHide(); }
   };
   const finish = () => {
     game.state = 'finished'; game.finishedAt = performance.now(); ctrl.active = false; // it brakes itself to a stop past the line
     yaba.stop(ctrl); phys.vmax = phys.VMAX;
-    const r = score.finish(game.time);
+    const order = rivals.results(game.time), place = order.find((o) => o.you).pos; game.pos = place;
+    const r = score.finish(game.time, place);
+    const recPos = !game.bestPos || place < game.bestPos;
+    if (recPos) { game.bestPos = place; store.set('ut-bestpos-yaowarat-v1', place); }
     const recTime = game.best === null || game.time < game.best, recScore = r.total > game.bestScore;
     if (recTime) { game.best = game.time; store.set('ut-best-yaowarat-v1', game.time); }
     if (recScore) { game.bestScore = r.total; store.set('ut-bestscore-yaowarat-v1', r.total); }
-    game.result = { time: game.time, ...r, best: game.best, bestScore: game.bestScore, recTime, recScore, counts: { ...score.counts }, crashes: score.crashes };
-    hud.finish(game.result); hud.records(game.best, game.bestScore, game.bestFree);
-    audio.music(false); audio.fanfare(); buzz([40, 60, 40, 60, 120]);
+    game.result = { time: game.time, ...r, best: game.best, bestScore: game.bestScore, recTime, recScore, counts: { ...score.counts }, crashes: score.crashes, pos: place, order, bestPos: game.bestPos, recPos };
+    hud.finish(game.result); hud.records(game.best, game.bestScore, game.bestFree, game.bestPos);
+    audio.music(false); if (place <= 3) audio.fanfare(); buzz([40, 60, 40, 60, 120]);
   };
   // ---- pause (the settings live on the pause sheet) ----
   const setPaused = (on) => {
@@ -263,7 +281,7 @@ async function boot() {
   const toMenu = () => { // back to the mode choice (the game idles behind it)
     keepFree(); setPaused(false);
     game.state = 'menu'; ctrl.active = false; started = false; audio.music(false);
-    document.body.classList.remove('playing'); startEl.classList.remove('gone'); hud.hideFinish(); countEl.classList.remove('show');
+    document.body.classList.remove('playing'); startEl.classList.remove('gone'); hud.hideFinish(); hud.gridHide(); countEl.classList.remove('show');
   };
   press($('btnMenu'), () => { audio.click(); toMenu(); });
   press($('btnPause'), () => { audio.click(); setPaused(!game.paused); });
@@ -290,13 +308,15 @@ async function boot() {
   };
   /** Clock, checkpoints, finish. Called once per frame with that frame's dt. */
   const COUNT = ['3', '2', '1', 'ไป!'];
-  let shownCount = '';
+  let shownCount = '', gridSeen = false;
+  const pos = { shown: 0, cand: 0, t: 0 }; // the place shown in the HUD: a change must last a moment before it counts
   const updateRace = (dt) => {
     if (game.state === 'countdown') {
       game.count += dt;
       const i = Math.min(3, Math.floor(game.count / 0.8));
-      if (COUNT[i] !== shownCount) { audio.countBeep(i === 3); shownCount = COUNT[i]; countEl.textContent = shownCount; countEl.classList.remove('show'); void countEl.offsetWidth; countEl.classList.add('show'); countEl.classList.toggle('go', i === 3); }
-      if (i === 3) { game.state = 'racing'; ctrl.active = true; game.count = 0; }
+      if (i === 0 && shownCount === '') hud.gridDim();
+      if (i >= 0 && COUNT[i] !== shownCount) { audio.countBeep(i === 3); shownCount = COUNT[i]; countEl.textContent = shownCount; countEl.classList.remove('show'); void countEl.offsetWidth; countEl.classList.add('show'); countEl.classList.toggle('go', i === 3); }
+      if (i === 3) { game.state = 'racing'; ctrl.active = true; game.count = 0; hud.gridHide(); }
     } else if (shownCount) { game.count += dt; if (game.count > 0.9) { shownCount = ''; countEl.classList.remove('show'); } }
     const s = loc.inside ? track.mainS(loc) : null;
     if (game.state === 'racing') {
@@ -312,6 +332,15 @@ async function boot() {
         }
       }
       if (s !== null) game.progress = Math.max(0, Math.min(1, (s - track.sStart) / track.raceLen));
+      // stage 5: the place in the race (a pass has to stick for 0.4 s; nothing is announced in the scramble off the line)
+      if (game.state === 'racing') {
+        const now = rivals.standings(track.sStart + game.progress * track.raceLen, null);
+        if (now !== pos.cand) { pos.cand = now; pos.t = 0; } else if ((pos.t += dt) > 0.4 && now !== pos.shown) {
+          if (game.time > 3.5) events.push({ type: 'pos', d: pos.shown - now, pos: now });
+          pos.shown = now;
+        }
+        game.pos = pos.shown;
+      }
     }
     if (s !== null) game.prevS = s;
     // off the map (it should not happen: every road is walled): hop back onto the road
@@ -326,6 +355,8 @@ async function boot() {
     phys, TUNE, input, twoWheel: ctrl.twoWheel, get physMs() { return phys.ms; },
     // stage 4: HUD, settings, the boost, the score (live tuning: __UT.YABA.boostTime = 5, __UT.RULES.near = 150 ...)
     hud, settings, yaba, score, YABA, RULES, events, useYaba, setPaused, tracks, buzz,
+    // stage 5: the rivals (live tuning: __UT.RIVAL.emptyRoad = 0.85, __UT.DIFFICULTY.normal.pace = 1.05, __UT.rivals.list[0].p.top = 18 ...)
+    rivals, RIVAL, DIFFICULTY,
   });
 
   // ---- chase camera -----------------------------------------------------------
@@ -390,7 +421,7 @@ async function boot() {
   let last = performance.now(), frames = 0, acc = 0;
   const _pl = { x: 0, z: 0, vx: 0, vz: 0, heading: 0, path: null, s: 0, lat: 0, inside: false, ms: null, active: false };
   const _in = { steer: 0, gas: 0, brake: 0, drift: false, auto: true };
-  const hudState = { kmh: 0, time: 0, progress: 0, cp: 0, mode: 'race', state: 'menu', oops: false, lowfx: false };
+  const hudState = { kmh: 0, time: 0, progress: 0, cp: 0, pos: 0, mode: 'race', state: 'menu', oops: false, lowfx: false };
   const audioState = { speed: 0, gas: 0, drift: 0, boost: 0, run: false };
 
   /** This frame's events: popups, sound, haptics. (Events may add events: a pill picked up with a full pocket is a bonus.) */
@@ -401,6 +432,7 @@ async function boot() {
       else if (e.type === 'pickup') { hud.pop(e); audio.pickup(); buzz(25); }
       else if (e.type === 'full') { audio.pickup(); score.add('full', 100, events); }
       else if (e.type === 'crash') { hud.pop(e); }
+      else if (e.type === 'pos') { hud.pop(e); if (e.d > 0) { audio.blip(3); buzz(20); } }
       else if (e.type === 'boostEnd') { hud.pop(e); buzz(60); }
       else if (e.type === 'downEnd') { phys.vmax = phys.VMAX; }
       else if (e.type === 'beat') { audio.heartbeat(e.k); if (e.k < 1) buzz(18); }
@@ -423,10 +455,21 @@ async function boot() {
     _pl.path = loc.path; _pl.s = loc.s; _pl.lat = loc.lat; _pl.inside = loc.inside; _pl.ms = track.mainS(loc); _pl.active = true; // (behind the menu too: the traffic goes round the waiting tuk-tuk)
     updateCamera(dt);
     traffic.update(dt, _pl, camera, undefined, phys.alpha);
+    rivals.update(dt, phys.alpha, camera);
+    // stage 5: what the rivals did this frame: a ram is a small bonus, a boost / a crash nearby is heard
+    for (let i = 0; i < rivals.events.length; i++) {
+      const e = rivals.events[i], near = (e.rival.x - ctrl.x) ** 2 + (e.rival.z - ctrl.z) ** 2 < 1600;
+      if (e.type === 'ram' && game.state === 'racing') score.add('ram', e.hard ? RULES.ramHard : RULES.ram, events, { hard: e.hard });
+      else if (e.type === 'boost' && near) audio.whoosh();
+      else if (e.type === 'crash' && near) audio.thud(e.big ? 6 : 3.5);
+    }
+    rivals.events.length = 0;
     // ---- stage 4: hits, the boost, the score ----
     if (fx.impact > 0.9) { audio.thud(fx.impact); buzz(Math.round(clamp(fx.impact * 9, 15, 90))); }
     const rolled = ctrl.rolled || !!ctrl.recovering;
-    if ((fx.impact > RULES.crashDv || traffic.stats.crashes !== fx.crashes || (rolled && !fx.rolled)) && (game.state === 'racing' || game.state === 'free')) score.crash(events);
+    // (stage 5: trading paint with a rival is racing, not a crash: the combo survives it unless it was a really big one)
+    const hard = fx.impact > (rivals.touchT > 0 ? 7 : RULES.crashDv);
+    if ((hard || traffic.stats.crashes !== fx.crashes || (rolled && !fx.rolled)) && (game.state === 'racing' || game.state === 'free')) score.crash(events);
     fx.impact = 0; fx.crashes = traffic.stats.crashes; fx.rolled = rolled;
     yaba.update(dt, ctrl, loc, camera, events);
     score.update(dt, ctrl, loc, _pl.ms, game, events);
@@ -444,7 +487,7 @@ async function boot() {
   debug.manual = false; debug.advance = advance;
   /** The HUD for this frame (also called by the test rig after stepping by hand). */
   const drawHud = (dt) => {
-    hudState.kmh = Math.abs(ctrl.speed) * 3.6; hudState.time = game.time; hudState.progress = game.progress; hudState.cp = game.cp;
+    hudState.kmh = Math.abs(ctrl.speed) * 3.6; hudState.time = game.time; hudState.progress = game.progress; hudState.cp = game.cp; hudState.pos = game.pos;
     hudState.mode = game.mode; hudState.state = game.state; hudState.oops = !!(ctrl.recovering || ctrl.rolled); hudState.lowfx = !post.settings.post;
     hud.frame(dt, hudState);
     if (fx.mapN++ % 3 === 0) hud.map(ctrl, loc);

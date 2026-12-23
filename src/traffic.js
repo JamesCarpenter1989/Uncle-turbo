@@ -4,6 +4,7 @@
 //   traffic.list                       every vehicle of the pool ({ x, z, y, yaw, box }: physics.js follows them)
 //   traffic.update(dt, player, cam)    player = { x, z, vx, vz, heading, path, s, lat, inside, active } (main.js)
 //   traffic.reset(mode, player)        'race': the start is clear and the traffic flows ahead; 'free': all round
+//   traffic.rivals = rivals.list       STAGE 5: the rival racers; every driver treats them as it treats the player
 //   traffic.stats / traffic.ms         what is on the road, and what the drivers cost per frame (ms)
 //
 // How it works
@@ -539,6 +540,11 @@ export function buildTraffic(scene, tex, M, track, city, audio) {
       const dx = P.x - v.x, dz = P.z - v.z, f = dx * fx + dz * fz, l = dx * fz - dz * fx;
       if (f > 0 && f < range + 4 && Math.abs(l) < v.hw + PL_HW + 0.45) { gap = f - PL_HL - v.front; sp = P.vx * fx + P.vz * fz; who = plItem; }
     }
+    for (let i = 0; i < api.rivals.length; i++) { // STAGE 5: and the rivals (down the soi, across a junction)
+      const o = api.rivals[i]; if (!o.active || o.col.y < -1) continue;
+      const dx = o.x - v.x, dz = o.z - v.z, f = dx * fx + dz * fz, l = dx * fz - dz * fx;
+      if (f > 0 && f < range + 4 && Math.abs(l) < v.hw + PL_HW + 0.45) { const g = f - PL_HL - v.front; if (g < gap) { gap = g; sp = Math.max(0, o.vx * fx + o.vz * fz); who = o.item; } }
+    }
     for (let i = 0; i < pool.length; i++) {
       const o = pool[i]; if (!o.active || o === v) continue;
       const dx = o.x - v.x, dz = o.z - v.z; if (dx * dx + dz * dz > (range + 8) * (range + 8)) continue;
@@ -928,6 +934,7 @@ export function buildTraffic(scene, tex, M, track, city, audio) {
       }
     }
     if (plItem.on) dyn.push(plItem);
+    for (let i = 0; i < api.rivals.length; i++) { const it = api.rivals[i].item; if (it.on) dyn.push(it); } // STAGE 5: the rival racers, seen exactly as the player is
     updateCrossings(dt);
     for (const X of crossings) if (X.red) dyn.push(X.wall);
     dyn.push(endWall);
@@ -1051,6 +1058,7 @@ export function buildTraffic(scene, tex, M, track, city, audio) {
   const api = {
     rootWhy, list, pool, wheelMesh, lightMesh, group, stats, crossings, busStops, peds, statics, KIND, DENSITY, ms: 0, msDraw: 0, msMax: 0, blind: false,
     update, step, reset,
+    rivals: [], // STAGE 5: main.js hands over rivals.list
     get dyn() { return dyn; }, get focus() { return focus; },
   };
   reset('race');

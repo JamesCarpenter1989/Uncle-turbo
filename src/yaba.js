@@ -105,7 +105,7 @@ export function createYaba(scene, track, traffic, player) {
     reset(m = 'race') {
       mode = m; api.count = YABA.startPills; api.state = 'off'; api.left = 0; api.boost = api.down = api.pulse = 0; api.debt = 0; api.used = 0; api.picked = 0;
       steerLag = 0; beatT = 0;
-      for (const p of pills) { p.on = true; p.back = 0; p.pop = 0; }
+      for (const p of pills) { p.on = true; p.back = 0; p.pop = 0; p.bump = 0; }
       flame.visible = lens.visible = lens2.visible = false;
     },
     /** The race is over: whatever was going on stops (the picture eases back by itself). */
@@ -166,7 +166,8 @@ export function createYaba(scene, track, traffic, player) {
           if (api.count < YABA.maxPills) { api.count++; ev.push({ type: 'pickup', pill: p }); } else ev.push({ type: 'full', pill: p });
         }
         const show = p.on ? 1 : p.pop, y = 1.2 + Math.sin(time * 2.2 + p.ph) * 0.12 + (p.on ? 0 : (1 - p.pop) * 1.4);
-        const k = show * 2.2 * (p.on ? 1 : 1.4);
+        if (p.bump > 0) p.bump = Math.max(0, p.bump - dt * 2.5); // (stage 5: a rival took a copy: it flares, and stays)
+        const k = show * 2.2 * (p.on ? 1 : 1.4) * (1 + 0.9 * (p.bump || 0));
         eu.set(0.5, time * 2.6 + p.ph, 0.45, 'YXZ'); qa.setFromEuler(eu);
         m4.compose(pv.set(p.x, y, p.z), qa, sc.set(k, k, k)); mesh.setMatrixAt(p.i, m4);
         const h = show * (3.4 + Math.sin(time * 5 + p.ph) * 0.3);

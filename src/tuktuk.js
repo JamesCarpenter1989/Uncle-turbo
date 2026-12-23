@@ -296,9 +296,18 @@ export function spinWheels(group, distance) {
   wheels.rearL.rotation.x = wheels.rearR.rotation.x = -distance / wheelRadius.rear;
 }
 
-/** Generic rival driver: a seated person from the people tiles, in a cap, hands on the bars. */
-function addDriver(b, V, shirt = 0xe8c020) {
+/**
+ * A rival's driver: a seated person from the people tiles, hands on the bars.
+ * `d` = a shirt colour (the traffic's tuk-tuks: a man in a cap), or STAGE 5 a description (roster.js):
+ * { seed, female, build, top, shirt, legs, pants, hat: 'cap' | 'bald' | 'none', hatColor, hair, style, skin }.
+ */
+function addDriver(b, V, d = 0xe8c020) {
   b.T = V.people;
-  const R = rng(77), k = 1.0, y0 = 0.215;
-  addPerson(b, 0, -0.42, 0, R, { sit: true, y: y0, k, female: false, build: 1.05, top: 'polo', shirt, legs: 'long', pants: 0x20222c, hat: 'cap', hatColor: 0x16161a, pose: 'bars', bars: [0.37, (1.2 - y0) / k, -0.49 / k], m: [0.85, 0, 0.03], dim: 1 });
+  const o = typeof d === 'object' ? d : { shirt: d };
+  const R = rng(o.seed ?? 77), k = o.female ? 0.95 : 1.0, y0 = 0.215;
+  addPerson(b, 0, -0.42, 0, R, {
+    sit: true, y: y0, k, female: o.female ?? false, build: o.build ?? 1.05, top: o.top ?? 'polo', shirt: o.shirt ?? 0xe8c020, legs: o.legs ?? 'long', pants: o.pants ?? 0x20222c,
+    hat: o.hat ?? 'cap', hatColor: o.hatColor ?? 0x16161a, hair: o.hair, style: o.style, skin: o.skin, old: o.old,
+    pose: 'bars', bars: [0.37, (1.2 - y0) / k, -0.49 / k], m: [0.85, 0, 0.03], dim: 1,
+  });
 }

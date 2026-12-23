@@ -8,6 +8,9 @@
 //   hud.pop(event)              a score / pickup / crash event from score.js / yaba.js
 //   hud.map(ctrl, loc)          redraw the minimap (main.js calls it every 3rd frame)
 //   hud.finish(data) / hud.pause(on) / hud.reset(mode) / hud.records(best, bestScore)
+// STAGE 5: POS n/6, position popups, the rivals on the minimap, their name tags + speech bubbles over the 3D view,
+//   the starting-grid card (hud.grid(order) / hud.gridFade()), the finishing order on the finish sheet.
+import { PLAYER, ORDINAL } from './roster.js';
 const $ = (id) => document.getElementById(id);
 export const fmtTime = (t, dp = 2) => { const m = Math.floor(t / 60), sec = t - m * 60; return m + ':' + (sec < 10 ? '0' : '') + sec.toFixed(dp); };
 const num = (n) => Math.round(n).toLocaleString('en-US');
@@ -16,13 +19,13 @@ const num = (n) => Math.round(n).toLocaleString('en-US');
 const NAMES = {
   near: ['เฉียดฉิว!', 'NEAR MISS', 'near'], twoWheel: ['สองล้อ!', 'TWO WHEELS', ''], drift: ['ดริฟท์!', 'DRIFT', ''],
   red: ['ฝ่าไฟแดง', 'RAN A RED!', 'red'], pill: ['ยาบ้า!', 'YABA RUSH', 'pill'], clean: ['ขับเนียน', 'CLEAN SECTION', 'clean'],
-  full: ['กระเป๋าเต็ม', 'POCKET FULL', 'pickup'],
+  full: ['กระเป๋าเต็ม', 'POCKET FULL', 'pickup'], ram: ['ชนแหลก!', 'RAM', 'ram'],
 };
 
-export function createHud({ track, traffic, settings, yaba, score }) {
+export function createHud({ track, traffic, settings, yaba, score, rivals = null }) {
   const el = {};
   for (const id of ['timer', 'best', 'bestFree', 'pos', 'progFill', 'progDot', 'prog', 'score', 'combo', 'comboBar', 'comboFill', 'pops', 'stunt', 'kmh', 'speedFill', 'yabaFill', 'yabaLbl', 'pips', 'btnYaba', 'yabaN',
-    'fxBoost', 'fxDown', 'finish', 'finTime', 'finScore', 'finBest', 'finBestScore', 'finBreak', 'pause', 'map', 'hint', 'records', 'trackName']) el[id] = $(id);
+    'fxBoost', 'fxDown', 'tags', 'gridCard', 'gridRow', 'finOrder', 'finTitle', 'finish', 'finTime', 'finScore', 'finBest', 'finBestScore', 'finBreak', 'pause', 'map', 'hint', 'records', 'trackName']) el[id] = $(id);
   const body = document.body;
   // ---- progress bar: a tick per checkpoint, the Soi Texas stretch marked underneath, a chequered end ----
   const cps = track.checkpoints.map((c) => {
@@ -68,6 +71,7 @@ export function createHud({ track, traffic, settings, yaba, score }) {
     const pool = traffic.pool;
     for (let i = 0; i < pool.length; i++) { const v = pool[i]; if (v.active) dot(v.x, v.z, v.kind === 'bike' ? 3 : v.kind === 'bus' ? 5.5 : 4.2, v.crashT > 0 ? '#ff8a00' : '#d9fbff'); }
     for (const p of yaba.pills) if (p.on) dot(p.x, p.z, 5.5, '#ff2e88');
+    if (rivals) for (const r of rivals.list) if (r.active) { dot(r.x, r.z, 8.6, '#07051a'); dot(r.x, r.z, 6.4, r.crashT > 0 ? '#ffffff' : r.def.css); } // the rivals, in their colours
     // the tuk-tuk: an arrow, always pointing up
     mc.setTransform(1, 0, 0, 1, MS / 2, MS * 0.62);
     mc.fillStyle = '#19e3ff'; mc.strokeStyle = '#07051a'; mc.lineWidth = 2.5;
@@ -89,23 +93,43 @@ export function createHud({ track, traffic, settings, yaba, score }) {
     return d;
   };
 
-  const shown = { kmh: -1, t: '', p: -1, score: -1, mult: 0, count: -1, cp: -1, lbl: '', stunt: '', cls: '', ready: null, sp: -1, yb: -1, cb: -1 };
+  // ---- STAGE 5: a name tag over each rival (+ a speech bubble now and then), moved with transforms only ----
+  const tags = rivals ? rivals.list.map((r) => {
+    const d = document.createElement('div'); d.className = 'tag'; d.style.setProperty('--c', r.def.css);
+    const b = document.createElement('b'); b.textContent = r.def.name; d.appendChild(b);
+    const say = document.createElement('i'); d.appendChild(say);
+    el.tags.appendChild(d);
+    return { r, d, say, on: false, x: -1, y: -1, k: -1, line: null };
+  }) : [];
+  const chip = (def, n, you) => {
+    const d = document.createElement('div'); d.className = 'chip' + (you ? ' you' : ''); d.style.setProperty('--c', def.css);
+    const b = document.createElement('b'); b.textContent = n; d.appendChild(b);
+    const t = document.createElement('span'); t.textContent = def.name + ' · ' + def.th; d.appendChild(t);
+    const s = document.createElement('small'); s.textContent = def.nick + ' · ' + (you ? 'YOU · คุณ' : def.tag); d.appendChild(s);
+    return d;
+  };
+  let vw = window.innerWidth, vh = window.innerHeight;
+  window.addEventListener('resize', () => { vw = window.innerWidth; vh = window.innerHeight; });
+
+  const shown = { pos: '', kmh: -1, t: '', p: -1, score: -1, mult: 0, count: -1, cp: -1, lbl: '', stunt: '', cls: '', ready: null, sp: -1, yb: -1, cb: -1 };
   let scoreShown = 0, stuntHold = 0;
   const api = {
     el, cps,
     reset(mode) {
       for (const d of live) d.remove(); live.length = 0;
-      scoreShown = 0; shown.score = -1; shown.cp = -1; shown.t = ''; shown.p = -1;
+      scoreShown = 0; shown.score = -1; shown.cp = -1; shown.t = ''; shown.p = -1; shown.pos = ''; el.pos.textContent = '—';
+      for (const t of tags) { t.on = false; t.line = null; t.d.classList.remove('on', 'say'); }
+      el.gridCard.classList.remove('show', 'dim');
       for (const c of cps) c.classList.remove('done');
       el.stunt.classList.remove('show'); shown.stunt = '';
       el.hint.textContent = settings.steer === 'halves' ? '◀ HOLD LEFT  ·  HOLD RIGHT ▶' : '◀ ▶ STEER · slide up to DRIFT · tap YABA to boost';
       el.hint.classList.remove('gone');
       el.trackName.textContent = mode === 'free' ? 'FREE DRIVE · YAOWARAT · เยาวราช' : 'DRAGON GOLD RUN · YAOWARAT';
     },
-    records(best, bestScore, bestFree) {
+    records(best, bestScore, bestFree, bestPos) {
       el.best.textContent = best ? fmtTime(best) : '—';
       el.bestFree.textContent = bestFree ? num(bestFree) : '—';
-      el.records.textContent = best ? 'BEST ' + fmtTime(best) + (bestScore ? '  ·  ' + num(bestScore) + ' PTS' : '') : '';
+      el.records.textContent = best ? 'BEST ' + fmtTime(best) + (bestPos ? '  ·  ' + ORDINAL[bestPos - 1] : '') + (bestScore ? '  ·  ' + num(bestScore) + ' PTS' : '') : '';
     },
     /** One event from score.js / yaba.js / main.js. */
     pop(e) {
@@ -119,9 +143,31 @@ export function createHud({ track, traffic, settings, yaba, score }) {
       else if (e.type === 'full') push('pickup', NAMES.full[0], NAMES.full[1], e.pts, e.mult);
       else if (e.type === 'crash') push('crash', 'โอ๊ย!', e.lost ? 'CRASH · COMBO LOST' : 'CRASH', 0, 1);
       else if (e.type === 'boostEnd') push('down', 'ยาหมด…', e.len > 3.2 ? 'BIG COMEDOWN' : 'COMEDOWN', 0, 1);
+      else if (e.type === 'pos') push(e.d > 0 ? 'posup' : 'posdown', (e.d > 0 ? '+' : '−') + Math.abs(e.d) + (e.d > 0 ? ' แซง!' : ' โดนแซง!'), (e.d > 0 ? 'OVERTAKE' : 'OVERTAKEN') + ' · ' + ORDINAL[e.pos - 1], 0, 1);
       else if (e.type === 'text') push(e.cls || '', e.th || '', e.en || '', e.pts || 0, e.mult || 1);
     },
+    /** The starting grid: order = [{ def, you }] from pole to last. Stays up through the countdown (dimmed), goes at the green. */
+    grid(order) {
+      el.gridRow.textContent = '';
+      order.forEach((o, i) => el.gridRow.appendChild(chip(o.def, i + 1, o.you)));
+      el.gridCard.classList.remove('dim'); el.gridCard.classList.add('show');
+    },
+    gridDim() { el.gridCard.classList.add('dim'); },
+    gridHide() { el.gridCard.classList.remove('show', 'dim'); },
     frame(dt, s) {
+      if (s.mode === 'race') { const ps = s.pos ? s.pos + '/6' : '—'; if (ps !== shown.pos) { shown.pos = ps; el.pos.textContent = ps; } }
+      for (let i = 0; i < tags.length; i++) { // name tags follow the rivals (rivals.js worked out where on the screen)
+        const t = tags[i], g = t.r.tag;
+        let on = g.show && (s.state === 'racing' || s.state === 'countdown' || s.state === 'finished');
+        // (a tag that would sit on top of a nearer rival's tag is left out: the pack stays readable)
+        if (on && !t.r.say) for (let j = 0; j < tags.length; j++) { const o = tags[j].r.tag; if (j !== i && o.show && o.d < g.d && Math.abs(o.x - g.x) * 0.5 * vw < 70 && Math.abs(o.y - g.y) * 0.5 * vh < 20) { on = false; break; } }
+        if (on !== t.on) { t.on = on; t.d.classList.toggle('on', on); }
+        if (!on) continue;
+        const x = Math.round((g.x * 0.5 + 0.5) * vw), y = Math.round((0.5 - g.y * 0.5) * vh), k = Math.round(g.k * 20) / 20;
+        if (x !== t.x || y !== t.y || k !== t.k) { t.x = x; t.y = y; t.k = k; t.d.style.opacity = k < 0.75 ? 0.7 : 1; t.d.style.transform = 'translate3d(' + x + 'px,' + y + 'px,0) translate(-50%,-100%) scale(' + k + ')'; }
+        const line = t.r.say;
+        if (line !== t.line) { t.line = line; t.d.classList.toggle('say', !!line); if (line) t.say.textContent = line[0] + ' · ' + line[1]; }
+      }
       const kmh = Math.round(s.kmh);
       if (kmh !== shown.kmh) { shown.kmh = kmh; el.kmh.textContent = kmh; }
       const sp = Math.round(Math.min(1, s.kmh / 165) * 100);
@@ -166,14 +212,25 @@ export function createHud({ track, traffic, settings, yaba, score }) {
     },
     map: drawMap,
     finish(d) {
+      el.finTitle.textContent = d.pos ? ['ชนะเลิศ! · WINNER!', 'ที่ 2 · 2ND PLACE', 'ที่ 3 · 3RD PLACE', 'ที่ 4 · 4TH', 'ที่ 5 · 5TH', 'ที่ 6 · LAST'][d.pos - 1] : 'เส้นชัย! · FINISH';
+      el.finOrder.textContent = '';
+      for (const o of d.order || []) { // the finishing order: place, colour, name, time (~ = still out on the road: the time they are on for)
+        const li = document.createElement('li'), def = o.you ? PLAYER : o.def; li.className = (o.you ? 'you ' : '') + 'p' + o.pos; li.style.setProperty('--c', def.css);
+        const n = document.createElement('b'); n.textContent = o.pos; li.appendChild(n);
+        const nm = document.createElement('span'); nm.textContent = def.name; const th = document.createElement('small'); th.textContent = def.th; nm.appendChild(th); li.appendChild(nm);
+        const t = document.createElement('em'); t.textContent = (o.est ? '~' : '') + fmtTime(o.time); li.appendChild(t);
+        el.finOrder.appendChild(li);
+      }
       el.finTime.textContent = fmtTime(d.time);
       el.finScore.textContent = num(d.total);
       el.finBest.textContent = d.recTime ? 'สถิติใหม่! · NEW BEST' : 'BEST ' + fmtTime(d.best);
       el.finBest.classList.toggle('rec', d.recTime);
       el.finBestScore.textContent = d.recScore ? 'สถิติใหม่! · NEW BEST' : 'BEST ' + num(d.bestScore);
       el.finBestScore.classList.toggle('rec', d.recScore);
-      const c = d.counts, parts = ['STYLE ' + num(d.points), 'TIME BONUS ' + num(d.timeBonus)];
-      const tally = [['near', 'NEAR MISS'], ['red', 'REDS RUN'], ['clean', 'CLEAN'], ['drift', 'DRIFTS'], ['twoWheel', 'TWO WHEELS'], ['pill', 'PILLS']].filter(([k]) => c[k]).map(([k, n]) => n + ' ×' + c[k]);
+      const c = d.counts, parts = ['STYLE ' + num(d.points), 'TIME ' + num(d.timeBonus)];
+      if (d.pos) parts.push(ORDINAL[d.pos - 1] + ' PLACE ' + num(d.posBonus));
+      if (d.bestPos) parts.push('BEST FINISH ' + ORDINAL[d.bestPos - 1] + (d.recPos ? ' · NEW!' : ''));
+      const tally = [['near', 'NEAR MISS'], ['red', 'REDS RUN'], ['clean', 'CLEAN'], ['drift', 'DRIFTS'], ['twoWheel', 'TWO WHEELS'], ['pill', 'PILLS'], ['ram', 'RAMS']].filter(([k]) => c[k]).map(([k, n]) => n + ' ×' + c[k]);
       el.finBreak.textContent = parts.join('  +  ') + (tally.length ? '   ·   ' + tally.join(' · ') : '') + (d.crashes ? '   ·   CRASHES ×' + d.crashes : '');
       el.finish.classList.add('show'); body.classList.add('over');
     },

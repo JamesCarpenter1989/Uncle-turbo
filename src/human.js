@@ -212,10 +212,10 @@ export function addPerson(b, x, z, ry, R, o = {}) {
   // ---- neck, head, ears, hair -----------------------------------------------
   const hy = hip + 0.68, hz = lean * 3 - 0.012, hs = o.head ?? (female ? 0.95 : 1);
   put(ringLoft([{ c: [0, hip + 0.52, lean * 3 + 0.005], rx: 0.05, rz: 0.05 }, { c: [0, hip + 0.6, hz + 0.012], rx: 0.04, rz: 0.043 }], 8, F, false), skinT, skin, bodyRig);
-  const old = !female && R() < 0.3;
+  const old = o.old ?? (!female && R() < 0.3);
   put(headGeo({ w: 0.072, h: 0.112, d: 0.092, nu: 16, nv: 12, jaw: female ? 0.15 : 0.3 + R() * 0.5 }), female ? T.faceF : old ? T.faceO : T.faceM, skin, bodyRig, 1, { ...place(base, [0, hy, hz]), s: k * hs });
   for (const s of [-1, 1]) put(cached('pedEar', () => new THREE.SphereGeometry(1, 6, 4)), skinT, skin, bodyRig, 0.92, { ...place(base, [s * 0.075 * hs, hy - 0.008, hz + 0.014]), r: [0.1, ry - s * 0.45, 0], s: [0.008 * k * hs, 0.027 * k * hs, 0.017 * k * hs] });
-  const hat = o.hat ?? (R() < 0.12 ? 'cap' : null), hairCol = old && R() < 0.6 ? 0x8a8a8e : hair;
+  const hat = o.hat ?? (R() < 0.12 ? 'cap' : null), hairCol = old && R() < 0.6 ? 0x8a8a8e : hair; // (hat: 'none' = bare-headed for sure)
   const HP = Math.PI / 2;
   if (hat === 'cap') {
     put(cached('capDome', () => new THREE.SphereGeometry(1, 14, 6, 0, Math.PI * 2, 0, HP * 1.02)), T.tee, o.hatColor ?? pick(R, SHIRTS), bodyRig, 1, { ...place(base, [0, hy + 0.028 * hs, hz + 0.004]), s: [0.079 * k * hs, 0.092 * k * hs, 0.099 * k * hs] });
@@ -223,7 +223,7 @@ export function addPerson(b, x, z, ry, R, o = {}) {
     put(cached('hairNape', () => new THREE.SphereGeometry(1, 12, 5, 0, Math.PI, HP * 0.7, HP * 0.75).rotateY(-HP)), T.hair, hairCol, bodyRig, 0.9, { ...place(base, [0, hy + 0.0, hz + 0.008]), s: [0.076 * k * hs, 0.105 * k * hs, 0.097 * k * hs] });
   } else if (hat !== 'bald') {
     // hair: a cap over the crown that comes lower at the back, plus a style
-    const style = female ? pick(R, ['bob', 'long', 'bun', 'long']) : pick(R, ['short', 'short', 'crop', 'side']);
+    const styleR = female ? pick(R, ['bob', 'long', 'bun', 'long']) : pick(R, ['short', 'short', 'crop', 'side']), style = o.style ?? styleR;
     const drop = style === 'crop' ? 0.5 : 0.62;
     put(cached(`hairCap${drop}`, () => new THREE.SphereGeometry(1, 14, 8, 0, Math.PI * 2, 0, Math.PI * drop).rotateX(0.5)), T.hair, hairCol, bodyRig, 1, { ...place(base, [0, hy + 0.012 * hs, hz + 0.01 * hs]), s: [0.078 * k * hs, (style === 'crop' ? 0.112 : 0.118) * k * hs, 0.1 * k * hs] });
     if (style === 'side') put(G.sph8, T.hair, hairCol, bodyRig, 1, { ...place(base, [0.02, hy + 0.092 * hs, hz - 0.045 * hs]), s: [0.07 * k, 0.035 * k, 0.06 * k] });

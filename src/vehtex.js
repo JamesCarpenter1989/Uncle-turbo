@@ -10,6 +10,7 @@
 import { rng, pick } from './kit.js';
 import { mk, toTex, dataTex, heightToNormal, uvRect, fit, neonText, FONT } from './textures.js';
 import { paintPeopleTiles } from './chartex.js';
+import { RIVALS } from './roster.js';
 
 const PINK = '#ff2e9a', CYAN = '#2ff3ff', GREEN = '#3dff8a';
 
@@ -172,6 +173,47 @@ export function buildVehicleAtlas(maxAniso) {
   };
   stripes(0, 920, '#123fb0', '#2468f0', PINK, CYAN, 'stripes');
   stripes(0, 1440, '#0c6a30', '#1cae52', '#ffe14a', GREEN, 'rivalStripes');
+
+  // ---- STAGE 5: the five rivals' roof banners, side lettering and tail art (roster.js), in the atlas's spare corners ----
+  {
+    const BAN = [[524, 1836], [524, 1906], [524, 1976], [1562, 1842], [1562, 1912]];        // 480 x 64
+    const LET = [[1744, 1062], [1744, 1142], [1744, 1222], [1562, 244], [1562, 314]];       // 300 x 64
+    const ART = [[4, 1962], [132, 1962], [260, 1962], [388, 1962], [1872, 246]];            // 120 x 76
+    RIVALS.forEach((rv, i) => {
+      const [bg, col] = rv.banner, [a0, a1, a2, a3] = rv.art;
+      { // roof light box: the name (it faces backwards: what the chase camera reads)
+        const [x, y] = BAN[i], w = 480, h = 64, txt = rv.th + ' · ' + rv.nick;
+        c.fillStyle = bg; c.fillRect(x, y, w, h);
+        if (rv.rent) { c.fillStyle = col; fit(c, 'FOR RENT · ให้เช่า · 300฿', w - 30, 40); c.fillText('FOR RENT · ให้เช่า · 300฿', x + w / 2, y + h / 2 + 2); }
+        else { c.strokeStyle = col; c.globalAlpha = 0.6; c.lineWidth = 3; c.strokeRect(x + 4, y + 4, w - 8, h - 8); c.globalAlpha = 1; fit(c, txt, w - 40, 40); neonText(c, txt, x + w / 2, y + h / 2 + 2, col, 9, 0.45); }
+        rect('ban_' + rv.id, x, y, w, h);
+      }
+      { // side lettering on the tub
+        const [x, y] = LET[i], w = 300, h = 64;
+        c.fillStyle = rv.rent ? '#0a2a6a' : bg; c.fillRect(x, y, w, h);
+        c.save(); c.font = 'italic 800 34px Kanit, sans-serif';
+        const t = rv.rent ? 'TUK-TUK 4 RENT' : rv.nick; let px = 34; while (c.measureText(t).width > w - 26 && px > 12) { px -= 2; c.font = `italic 800 ${px}px Kanit, sans-serif`; }
+        neonText(c, t, x + w / 2, y + 28, rv.rent ? '#ffe14a' : a3, 7, 0.55); c.restore();
+        c.fillStyle = a2; c.fillRect(x + 24, y + 53, w - 48, 3);
+        rect('let_' + rv.id, x, y, w, h);
+      }
+      { // tail panel: three claw strokes in the livery's colours
+        const [x, y] = ART[i], w = 120, h = 76;
+        c.save(); c.beginPath(); c.rect(x, y, w, h); c.clip();
+        const g = c.createLinearGradient(0, y, 0, y + h); g.addColorStop(0, a1); g.addColorStop(1, a0);
+        c.fillStyle = g; c.fillRect(x, y, w, h);
+        for (let k = 0; k < 4; k++) {
+          const yy = y + 12 + k * 17, dir = k % 2 ? 1 : -1, x0 = dir > 0 ? x - 4 : x + w + 4;
+          c.fillStyle = a2; c.beginPath(); c.moveTo(x0, yy - 4);
+          c.quadraticCurveTo(x0 + dir * 40, yy + 7, x0 + dir * (60 + (k % 3) * 12), yy + 1);
+          c.quadraticCurveTo(x0 + dir * 38, yy + 12, x0, yy + 6); c.closePath(); c.fill();
+        }
+        c.strokeStyle = a3; c.lineWidth = 3; c.strokeRect(x + 3, y + 3, w - 6, h - 6);
+        c.restore();
+        rect('art_' + rv.id, x, y, w, h, 2);
+      }
+    });
+  }
 
   // ---- lamp lenses -----------------------------------------------------------
   const lens = (x, y, key, inner, mid, outer) => {

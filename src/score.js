@@ -1,6 +1,6 @@
 // score.js — STAGE 4: style points. No DOM in here: it pushes events, hud.js shows them.
 //
-//   const score = createScore(track, traffic);
+//   const score = createScore(track, traffic, rivals);   (stage 5: rivals.list counts for near misses like the traffic does)
 //   score.reset(mode)
 //   score.update(dt, ctrl, loc, ms, game, events)   ms = "main road metres" (null off the route). Pushes { type: 'score', ... }.
 //   score.add(kind, pts, events)                     a bonus from outside (a pill used)
@@ -16,6 +16,8 @@
 //   RAN A RED     cross a stop line while it is red
 //   YABA          a pill used
 //   CLEAN         a checkpoint section (race) / 150 m (free drive) without hitting anything
+//   RAM           (stage 5) barge a rival: a few points, once every couple of seconds per rival; no combo lost
+//   POSITION      (stage 5) the finishing place pays RULES.position[place - 1]
 //   COMBO         every bonus raises the multiplier (x1..x8) for `comboTime` s; a crash drops it to x1 and voids the
 //                 two-wheel / drift bonus being built.
 export const RULES = {
@@ -23,19 +25,21 @@ export const RULES = {
   twoWheel: 80, twoWheelMin: 0.4,
   drift: 50, driftMin: 0.5, driftSpeed: 6,
   red: 250, pill: 150, clean: 200, cleanFree: 150,
+  ram: 80, ramHard: 140,     // stage 5: shoving a rival
+  position: [3000, 2000, 1200, 700, 300, 0], // stage 5: 1st..6th
   comboTime: 6, comboMax: 8,
   crashDv: 2.6,              // m/s of sudden velocity change that counts as a crash
   timeBonus: 25, timePar: 150, // race finish: points per second under par
 };
 const PL_HW = 0.72, PL_HL = 1.63;
 
-export function createScore(track, traffic) {
+export function createScore(track, traffic, rivals = null) {
   const main = track.main;
   let mode = 'race', prevMs = null, cleanFrom = 0, cleanOk = true, tw = 0, twOn = false, dr = 0, drOn = false, crashCd = 0;
   const seen = new Map(); // vehicle -> { side, f, cd, gap, pend }
   const api = {
     RULES, points: 0, mult: 1, comboLeft: 0, best: 0, crashes: 0,
-    counts: { near: 0, cutUp: 0, twoWheel: 0, drift: 0, red: 0, pill: 0, clean: 0 },
+    counts: { near: 0, cutUp: 0, twoWheel: 0, drift: 0, red: 0, pill: 0, clean: 0, ram: 0 },
     reset(m = 'race') {
       mode = m; api.points = 0; api.mult = 1; api.comboLeft = 0; api.crashes = 0;
       for (const k in api.counts) api.counts[k] = 0;
@@ -64,9 +68,9 @@ export function createScore(track, traffic) {
       if (api.comboLeft > 0 && (api.comboLeft -= dt) <= 0 && api.mult > 1) { api.mult = 1; ev.push({ type: 'comboEnd' }); }
       const px = ctrl.x, pz = ctrl.z, vx = ctrl.vx, vz = ctrl.vz, ph = ctrl.heading, sp = Math.hypot(vx, vz);
       // ---- near misses: each mover close by, in ITS frame (f = ahead of it, l = to its right) ----
-      const pool = traffic.pool;
-      for (let i = 0; i < pool.length; i++) {
-        const v = pool[i];
+      const pool = traffic.pool, rl = rivals ? rivals.list : null, nP = pool.length, nAll = nP + (rl ? rl.length : 0);
+      for (let i = 0; i < nAll; i++) {
+        const v = i < nP ? pool[i] : rl[i - nP];
         if (!v.active) { if (seen.size && seen.has(v)) seen.delete(v); continue; }
         const dx = px - v.x, dz = pz - v.z, d2 = dx * dx + dz * dz;
         let s = seen.get(v);
@@ -110,9 +114,10 @@ export function createScore(track, traffic) {
     },
     /** race: a checkpoint was passed */
     checkpoint(ev, last = false) { if (cleanOk && !last) api.add('clean', RULES.clean, ev, {}); cleanOk = true; },
-    finish(time) {
+    finish(time, pos = 0) {
       const timeBonus = Math.max(0, Math.round((RULES.timePar - time) * RULES.timeBonus / 10) * 10);
-      return { points: api.points, timeBonus, total: api.points + timeBonus };
+      const posBonus = pos > 0 ? RULES.position[pos - 1] || 0 : 0;
+      return { points: api.points, timeBonus, posBonus, total: api.points + timeBonus + posBonus };
     },
   };
   return api;

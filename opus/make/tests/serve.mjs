@@ -1,0 +1,5 @@
+import http from 'node:http'; import fs from 'node:fs'; import path from 'node:path';
+const R = '/home/claude/uncle-turbo', NM = '/home/claude/scratch/node_modules', T = { '.html': 'text/html', '.js': 'text/javascript', '.wasm': 'application/wasm', '.webp': 'image/webp', '.json': 'application/json', '.css': 'text/css', '.woff2': 'font/woff2', '.png': 'image/png' };
+http.createServer((q, s) => { let u = decodeURIComponent(q.url.split('?')[0]); if (u.startsWith('/Uncle-turbo/')) u = u.slice(12); if (u.endsWith('/')) u += 'index.html'; const f = u.startsWith('/_nm/') ? path.join(NM, u.slice(5)) : path.join(R, u); fs.readFile(f, (e, d) => { if (e) { s.writeHead(404); return s.end('no'); }
+  if (u === '/index.html') d = d.toString().replaceAll('https://cdn.jsdelivr.net/npm/three@0.170.0/', '/_nm/three/').replaceAll('https://cdn.jsdelivr.net/npm/@dimforge/rapier3d-compat@0.14.0/', '/_nm/@dimforge/rapier3d-compat/');
+  s.writeHead(200, { 'content-type': T[path.extname(f)] || 'application/octet-stream', 'cache-control': 'no-store' }); s.end(d); }); }).listen(8899);

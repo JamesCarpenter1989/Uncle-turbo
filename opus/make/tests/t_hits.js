@@ -1,0 +1,10 @@
+// drive at one of each obstacle at several speeds and angles; gas held throughout
+const T=O.things, out=[], res=()=>{ for(const it of [...T.awake]){ if(!it.mover){T.sleep(it);} } T.awake=T.awake.filter(i=>i.mover); O.traffic.taxi.it.s=-50; O.traffic.bike.s=-52; };
+const find=(re,f=()=>1)=>T.items.find(i=>re.test(i.nm)&&f(i));
+const targets={ taxi:find(/taxi/), tuk:find(/green_tuk/), bike:find(/'bike'/), car:find(/ccar/), pole:T.solids.find(b=>b.kind==='pole'&&b.s>20), cart:T.solids.find(b=>b.kind==='cart'&&b.s>20), stool:find(/stool/,i=>Math.abs(i.l0)<9.2&&i.s0>10), crate:find(/crate/,i=>Math.abs(i.l0)<9.7&&i.s0>-40), bin:find(/bin/,i=>i.s0>-40), wall:{s:28,l:9.7} };
+const pick=WHO.split(',');
+for(const k of pick){ const b=targets[k]; if(!b){out.push(k+' missing');continue;} const bs=b.s0??b.s, bl=b.l0??b.l;
+ for(const v of [4,8,13]) for(const deg of [0,15,35,65]){ res(); const side=Math.sign(bl)||1, a=-deg*Math.PI/180*side; const dist=7; const s0=bs-Math.cos(a)*dist, l0=Math.max(-8.4,Math.min(8.4,bl+Math.sin(a)*dist)); L.set(s0,l0,v,Math.atan2(-(bl-l0),(bs-s0)));
+  T.log.length=0; let minv=99,maxstep=0,maxroll=0,maxy=0,hitv=null,ps=D.s,pl=D.l,mh=0,ph=D.h,touch=0, vb=0, tr=[]; L.run(Math.round(60*(7/v*.8+2.6)),{gas:true},(i)=>{ const st=Math.hypot(D.s-ps,D.l-pl); maxstep=Math.max(maxstep,st-Math.abs(D.v)/60); mh=Math.max(mh,Math.abs(D.h-ph)); ps=D.s;pl=D.l;ph=D.h; minv=Math.min(minv,D.v); maxroll=Math.max(maxroll,Math.abs(D.roll+D.gr)); maxy=Math.max(maxy,D.y); if(T.log.length&&hitv===null){hitv=D.v;vb=tr.at(-1)} tr.push(D.v); touch=Math.max(touch,O.people.touch||0); if(i===Math.round(60*(7/v*.8+1.6))) L.m=[D.s,D.l]; });
+  const moved=Math.hypot(D.s-L.m[0],D.l-L.m[1]); out.push([k,v,deg,'before',vb&&vb.toFixed(1),'after',hitv===null?'-':hitv.toFixed(1),'min',minv.toFixed(1),'end',D.v.toFixed(1),'moved1s',moved.toFixed(1),'jump',maxstep.toFixed(2),'turn',mh.toFixed(2),'roll',maxroll.toFixed(2),'y',maxy.toFixed(2),'ppl',touch.toFixed(2),T.log.slice(0,3).map(q=>q.kind+(q.f||0).toFixed(1)).join('/')].join(' ')); } }
+return out;

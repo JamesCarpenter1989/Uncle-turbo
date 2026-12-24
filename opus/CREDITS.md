@@ -24,7 +24,7 @@ granite_tile, marble_01, rough_linen, clay_roof_tiles_02, fabric_leather_02, int
 Poly Haven models: plastic_monobloc_chair_01, folding_wooden_stool, exterior_aircon_unit, power_box_01, utility_box_01,
 covered_car, small_lpg_tank, plastic_crate_02, cardboard_box_01, trashbag, metal_trash_can, brass_pot_01, pot_enamel_01,
 bananas, food_lychee_01, food_pomegranate_01, food_lime_01, planter_box_01, anthurium_botany_01, hand_truck,
-wooden_bowl_02, wicker_basket_01, tea_set_01, antique_ceramic_vase_01, brass_vase_01, CashRegister_01, water_manhole_cover.
+food_pears_asian_01, metal_stool_02, chinese_stool, chinese_tea_table, old_tyre, mounted_fluorescent_lights, wooden_bowl_02, wicker_basket_01, tea_set_01, antique_ceramic_vase_01, brass_vase_01, CashRegister_01, water_manhole_cover.
 
 The MakeHuman tees had a printed MakeHuman badge, which was painted out. Only poses written by the ara3d
 authors or for this page are used (none of the CMU motion capture that ara3d also carries). Sampled from ara3d: talk, talk with gestures, phone call,
@@ -49,7 +49,7 @@ Licence texts of everything below and of ara3d: `LICENSES.txt`.
 ## Tools used to make it
 
 Blender 5.3 as the Python module `bpy` (Cycles, for the baked light), Intel Open Image Denoise, ktx2-encoder,
-esbuild, sharp, NumPy, SciPy, OpenCV and Pillow. None of their code is shipped.
+esbuild, sharp, playwright-core, NumPy, SciPy, OpenCV and Pillow. None of their code is shipped.
 
 ## Made for this page
 

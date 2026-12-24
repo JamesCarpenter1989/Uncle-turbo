@@ -7,7 +7,7 @@ const V3 = THREE.Vector3, clamp = (x, a, b) => Math.max(a, Math.min(b, x)), wrap
 const IDLE = { sit: 1, eat: 1 };
 export class People {
   constructor({ scene, pack, tex, U, shared, road, world, fx, sound, walkers }) {
-    Object.assign(this, { road, world, fx, sound, U }); const { J, get } = pack; this.group = new THREE.Group(); scene.add(this.group); this.t = 0; this.names = J.rig.names; const nb = (this.nb = this.names.length);
+    Object.assign(this, { road, world, fx, sound, U, at_: {} }); const { J, get } = pack; this.group = new THREE.Group(); scene.add(this.group); this.t = 0; this.names = J.rig.names; const nb = (this.nb = this.names.length);
     this.clips = {}; for (const k in J.rig.clips) { const c = J.rig.clips[k], q = get(c.b), Q = new Float32Array(q.length); for (let i = 0; i < q.length; i++) Q[i] = q[i] / 32767; this.clips[k] = { ...c, q: Q, h: Float32Array.from(c.h) }; }
     this.head = this.names.indexOf('Head'); this.neck = this.names.indexOf('Neck'); this.par = J.rig.parent; this.kinds = {}; this.list = [];
     for (const c of J.cast) this.add(c.who, c.clip, c.m); for (const w of walkers) { const p = this.add(w.who, w.clip || 'walk', null); Object.assign(p, { walk: w, s: w.s, l: w.l, yaw0: 0, mode: 'walk' }); p.ph = Math.random(); }
@@ -56,7 +56,7 @@ export class People {
     this.t += dt; const R = this.road; this.cam = cam; for (const p of this.list) this.think(p, dt, D);
     // whatever else happens, nobody is ever inside the tuk-tuk
     const [fs, fl] = D.fwd(); this.touch = 0; for (const p of this.list) { if (p.inside || Math.abs(p.s - D.s) > 3 || Math.abs(p.l - D.l) > 3) continue; for (const [o, r] of TUK.circles) { const x = p.s - (D.s + fs * o), y = p.l - (D.l + fl * o), d = Math.hypot(x, y), pen = r + .20 - d; if (pen <= 0) continue; const w = R.edge - .19; let ns = x / (d || 1), nl = y / (d || 1); p.s += ns * pen; p.l += nl * pen; if (Math.abs(p.l) > w) { p.l = Math.sign(p.l) * w; const left = r + .20 - Math.hypot(p.s - (D.s + fs * o), p.l - (D.l + fl * o)); if (left > 0) p.s += (Math.sign(ns) || 1) * left; } if (p.mode === 'leap') { p.to[0] += ns * pen; p.to[1] = clamp(p.to[1] + nl * pen, -w, w); p.from[0] += ns * pen; } else if (p.mode !== 'leap' && p.cool <= 0) this.flee(p, D, .1); this.touch = Math.max(this.touch, pen); } }
-    for (const p of this.list) { R.at(p.s, p.l, 0, p); p.gy = p.inside ? 0 : R.y(p.l); }
+    for (const p of this.list) { R.at(p.s, p.l, 0, this.at_); p.x = this.at_.x; p.z = this.at_.z; p.gy = p.inside ? 0 : R.y(p.l); }
   }
   think(p, dt, D) {
     p.cool -= dt; p.a.t += dt * (p.rate || 1) * (p.speed || 1); if (p.b) p.b.t += dt; if (p.mode === 'ride') return; const R = this.road; const sees = Math.abs(p.s - D.s) < 16 && !p.inside && p.mode !== 'leap' && !p.ghost;

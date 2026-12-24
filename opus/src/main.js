@@ -11,7 +11,7 @@ import { Sound } from './sound.js';
 
 const $ = (id) => document.getElementById(id), Q = new URLSearchParams(location.search), V3 = THREE.Vector3, clamp = (x, a, b) => Math.max(a, Math.min(b, x)), base = new URL('./data/', document.baseURI).href;
 const TIERS = {
-  high: { w: 1664, ms: 4, mirror: .5, near: 1, label: 'HIGH' }, medium: { w: 1280, ms: 4, mirror: .36, near: .8, label: 'MEDIUM' }, low: { w: 960, ms: 2, mirror: 0, near: .6, label: 'LOW' },
+  high: { w: 2400, ms: 4, mirror: .5, near: 1.7, label: 'HIGH' }, medium: { w: 1440, ms: 4, mirror: .4, near: .9, label: 'MEDIUM' }, low: { w: 960, ms: 2, mirror: 0, near: .6, label: 'LOW' },
 };
 const ORDER = ['low', 'medium', 'high'];
 async function boot() {
@@ -20,7 +20,7 @@ async function boot() {
   const sizes = window.OPUS_SIZES, V = window.OPUS_V || '', files = {}; for (const k in sizes) files[k] = base + k + (V ? '?v=' + V : '');
   say('Loading the street', 0); const got = await fetchAll(files, sizes, (f, d) => say(`Loading the street · ${(d / 1e6).toFixed(0)} MB`, f * .72));
   say('Unpacking textures', .74); const ktx = makeKtx(renderer, base), tex = {}, tick = () => new Promise((r) => setTimeout(r)); const aniso = Math.min(8, renderer.capabilities.getMaxAnisotropy());
-  for (const [i, k] of ['world', 'props', 'people', 'somchai', 'signs'].entries()) { tex[k] = await texSet(ktx, got[k + '.tex'], { aniso: k === 'world' || k === 'signs' ? aniso : 2 }); say('Unpacking textures', .74 + .03 * (i + 1)); await tick(); } ktx.dispose();
+  for (const [i, k] of ['world', 'props', 'people', 'somchai', 'signs'].entries()) { tex[k] = await texSet(ktx, got[k + '.tex'], { aniso: k === 'world' || k === 'signs' ? aniso : 2 }); say('Unpacking textures', .74 + .03 * (i + 1)); await tick(); }
   const image = async (n) => createImageBitmap(new Blob([got[n]], { type: 'image/webp' }), { colorSpaceConversion: 'none', premultiplyAlpha: 'none' });
   const layers = async (names) => { const im = await Promise.all(names.map(image)), w = im[0].width, h = im[0].height, d = new Uint8Array(w * h * 4 * im.length), cv = document.createElement('canvas'); cv.width = w; cv.height = h; const g = cv.getContext('2d', { willReadFrequently: true }); im.forEach((b, i) => { g.globalCompositeOperation = 'copy'; g.drawImage(b, 0, 0); d.set(g.getImageData(0, 0, w, h).data, i * w * h * 4); b.close(); }); const t = new THREE.DataArrayTexture(d, w, h, im.length); t.format = THREE.RGBAFormat; t.minFilter = THREE.LinearMipmapLinearFilter; t.magFilter = THREE.LinearFilter; t.generateMipmaps = false; t.minFilter = THREE.LinearFilter; t.needsUpdate = true; t.onUpdate = () => { t.image.data = null; }; return t; };
   const lm = await layers(['lm0.webp', 'lm1.webp']), lmd = await layers(['ld0.webp', 'ld1.webp']); await tick();
@@ -82,6 +82,8 @@ async function boot() {
   document.body.classList.add('ready'); setTimeout(() => $('load').remove(), 900); $('snd').onclick = () => $('snd').classList.toggle('off', !sound.toggle()); addEventListener('pointerdown', () => sound.start(), { once: true }); addEventListener('keydown', () => sound.start(), { once: true });
   $('hide').onclick = (ev) => { ev.stopPropagation(); document.body.classList.add('clean'); setTimeout(() => addEventListener('pointerdown', function back(e2) { if (e2.clientY < innerHeight * .28 && e2.clientX > innerWidth * .6) { document.body.classList.remove('clean'); removeEventListener('pointerdown', back); } }), 60); }; addEventListener('keydown', (k) => { if (k.code === 'KeyH') document.body.classList.toggle('clean'); });
   $('fs').onclick = async () => { try { if (document.fullscreenElement) await document.exitFullscreen(); else { await document.documentElement.requestFullscreen({ navigationUI: 'hide' }); await screen.orientation.lock('landscape'); } } catch (er) { /* not offered here */ } };
+  // the finer textures come in behind the game: fetched after the first frames, unpacked off the main thread, swapped in whole
+  api.hd = (async () => { if (tier === 'low' || Q.has('nohd')) return ktx.dispose(); for (const f of window.OPUS_HD || []) { const k = f.replace('_hd.tex', ''), r = await fetch(base + f + (V ? '?v=' + V : '')); if (!r.ok) continue; const T = await texSet(ktx, await r.arrayBuffer(), { aniso }), old = tex[k]; scene.traverse((o) => { const u = o.material && o.material.uniforms; if (!u) return; if (u.tA && u.tA.value === old.a) u.tA.value = T.a; if (u.tN && u.tN.value === old.n) u.tN.value = T.n; }); renderer.initTexture(T.a); if (T.n) renderer.initTexture(T.n); old.a.dispose(); if (old.n) old.n.dispose(); tex[k] = T; } ktx.dispose(); })().catch((er) => console.warn('finer textures:', er.message));
   let last = performance.now(), fr = 0, acc = 0, slow = 0, settle = 0; const fps = $('fps');
   function frame(now) {
     requestAnimationFrame(frame); const real = (now - last) / 1000, dt = clamp(real, 0, .05); last = now; if (api.manual || document.hidden) return; step(dt); draw(); fr++; acc += real; settle += real;

@@ -16,4 +16,7 @@ shadows, `road.js` the street's coordinates, `world.js` the baked street, `dyn.j
 A new kind of obstacle needs a weight: loose things are listed in `LOOSE` in `world.js`; a moving vehicle is an entry in `things.movers`
 with a mass and a footprint (see `traffic.js`), so heavier traffic such as a bus only has to say how much it weighs.
 
+Controls: the left thumb steers. On the right, GAS with DRIFT above it and BRAKE (also reverse) to the left; one thumb can slide between them, and
+DRIFT keeps the gas on. Keyboard: arrows or WASD, Space to drift (hold the gas key as well), C centres the view, H hides the controls.
+
 Address options: `?q=high|medium|low` forces a quality, `?nohd` skips the finer textures.

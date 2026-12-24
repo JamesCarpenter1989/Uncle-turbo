@@ -1,7 +1,9 @@
 # Credits: the Opus slice
 
 Everything in `opus/` was made for this page or comes from the sources below. Every licence here allows
-redistribution in a public repository; each one was read in the source itself. No brand names, logos or
+redistribution in a public repository. Each licence file was read, for every repository an asset came from (24 December 2026): the 21 Poly Haven
+and 2 ambientCG copies each carry the full CC0 1.0 text; `ara3d-data`'s `assets/LICENSE.txt` names the MakeHuman authors and CC0 1.0, and says exported
+characters may be used without attribution; `ara3d` is MIT (LICENSE in [its repository](https://github.com/olatunde85/3d-gen)); each font carries the OFL 1.1. No brand names, logos or
 real people's likenesses are used: all shop names, signs and number plates are made up.
 
 ## Assets
@@ -25,11 +27,12 @@ bananas, food_lychee_01, food_pomegranate_01, food_lime_01, planter_box_01, anth
 wooden_bowl_02, wicker_basket_01, tea_set_01, antique_ceramic_vase_01, brass_vase_01, CashRegister_01, water_manhole_cover.
 
 The MakeHuman tees had a printed MakeHuman badge, which was painted out. Only poses written by the ara3d
-authors or for this page are used (none of the CMU motion capture that ara3d also carries); the walk is this page's own.
+authors or for this page are used (none of the CMU motion capture that ara3d also carries). Sampled from ara3d: talk, talk with gestures, phone call,
+texting, take a picture, look around, laugh, lean on wall, stumble, side dodges, ride motorcycle. This page's own: walk, stroll, sit, eat, cook, clerk, leap, fist, stand.
 
 ## Lettering (drawn into textures; no font files are shipped)
 
-Yuji Boku, Dela Gothic One, LXGW WenKai TC, Kanit, Noto Serif CJK: SIL Open Font License 1.1, from
+Yuji Boku, Dela Gothic One, LXGW WenKai TC, Kanit, Noto Serif CJK (sign lettering): SIL Open Font License 1.1, from
 [google/fonts](https://github.com/google/fonts).
 
 ## Libraries in `app.js`

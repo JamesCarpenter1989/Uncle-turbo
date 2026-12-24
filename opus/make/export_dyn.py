@@ -7,6 +7,7 @@ def dynrec(k,o,g,flip,extra=None):
     if 'ao' in o: sm=smooth_w(np.concatenate([o['self'],o['ao'][:,None]],1),o,o['F'],k=.5,it=9 if k in('som','rider','taxi') else 3)[ix]; r.append(blk(np.concatenate([np.clip(np.sqrt(np.clip(sm[:,:3],0,SR)/SR)*255+.5,0,255),np.clip(sm[:,3:]*255+.5,0,255)],1).astype(np.uint8)))
     d=dict(g=g,lo=lo.tolist(),sc=sc,b=r,i=blk(F2.astype(np.uint32).ravel(),mode='TRIANGLES'),n=len(ix)); d.update(extra or {}); J['dyn'][k]=d; return ix,lo,sc
 for k,o in D['obj'].items():
+    if k=='rider' or k.startswith('walk'): continue # (they have bones now)
     if k in('rider','som') or k.startswith('walk'): o=dict(o); o['F']=nolash({**person('somchai' if k=='som' else k),'F':o['F']})
     if k.startswith('walk'): q_=person(k); o['ao']=np.where((q_['P'][:,2]>q_['P'][:,2].max()-.31)&np.isin(q_['mat'],[i for i,m in enumerate(q_['mats']) if any(t in m for t in('Skin','Eye','Mouth','Teeth'))]),np.maximum(o['ao'],.58),o['ao'])
     if k=='taxi': g_=np.abs(o['T']-np.array([.030,.036,.044])).max(1)<.002; o=dict(o); o['T']=np.where(g_[:,None],np.array([.20,.22,.25]),o['T']); o['K']=np.where(g_,1.,o['K']); print('taxi glass',g_.sum())

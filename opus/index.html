@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en"><head><meta charset="utf-8"><title>Uncle Turbo · Yaowarat after rain</title>
+<html lang="en"><head><meta charset="utf-8"><title>Uncle Turbo 2.0 · Yaowarat after rain</title>
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,user-scalable=no"><meta name="theme-color" content="#0b0709"><meta name="mobile-web-app-capable" content="yes">
 <link rel="icon" href="data:,">
 <style>
@@ -17,6 +17,8 @@ body.clean .ui{opacity:0;pointer-events:none!important}
 #fps{font-variant-numeric:tabular-nums;color:var(--dim);font-size:13px;min-width:4em;white-space:nowrap}
 .hd #fps::after{content:' · fetching finer textures'}
 #pad{left:max(18px,env(safe-area-inset-left));bottom:max(18px,env(safe-area-inset-bottom));width:min(34vw,280px);height:104px;border-radius:52px;border:1px solid var(--line);background:rgba(16,9,10,.30);display:grid;place-items:center;touch-action:none}
+#drift{left:max(18px,env(safe-area-inset-left));bottom:calc(max(18px,env(safe-area-inset-bottom)) + 112px);width:min(34vw,280px);height:58px;border-radius:18px;appearance:none;font:inherit;font-weight:700;color:var(--ink);border:1px solid var(--line);background:rgba(16,9,10,.38);touch-action:none;padding:0}
+#drift.on{background:rgba(24,120,190,.62);border-color:rgba(170,225,255,.7)}
 #knob{width:76px;height:76px;border-radius:50%;border:2px solid rgba(246,234,216,.75);background:rgba(246,234,216,.13);pointer-events:none}
 #pad.on #knob{background:rgba(246,234,216,.30)}
 #ped{right:max(18px,env(safe-area-inset-right));bottom:max(18px,env(safe-area-inset-bottom));display:flex;gap:14px;align-items:flex-end}
@@ -29,7 +31,7 @@ body.clean .ui{opacity:0;pointer-events:none!important}
 #msg{color:var(--dim);min-height:1.4em}#msg button{margin-top:10px;font:inherit;color:var(--ink);background:var(--red);border:0;border-radius:4px;padding:10px 16px}
 #turn{display:none;position:fixed;inset:0;z-index:6;background:#0b0709;place-items:center;text-align:center;padding:30px;font-size:18px}
 @media (orientation:portrait) and (pointer:coarse){#turn{display:grid}}
-@media (hover:hover) and (pointer:fine){#pad,#ped{opacity:.0;pointer-events:none}#keys{display:block!important}}
+@media (hover:hover) and (pointer:fine){#pad,#ped,#drift{opacity:.0;pointer-events:none}#keys{display:block!important}}
 #keys{display:none;left:max(12px,env(safe-area-inset-left));bottom:14px;color:var(--dim);font-size:13px}
 </style></head><body>
 <canvas id="c"></canvas>
@@ -39,10 +41,11 @@ body.clean .ui{opacity:0;pointer-events:none!important}
 <button id="snd" title="Sound" aria-label="Sound"><svg viewBox="0 0 24 24"><path d="M4 9v6h4l5 4V5L8 9z"/><path class="w" d="M16.5 8.5a5 5 0 0 1 0 7M19 6a8.5 8.5 0 0 1 0 12"/></svg></button>
 <button id="fs" title="Full screen" aria-label="Full screen"><svg viewBox="0 0 24 24"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg></button>
 <button id="hide" title="Hide the controls (tap the top right corner to bring them back)" aria-label="Hide the controls"><svg viewBox="0 0 24 24"><path d="M3 12s3.5-6 9-6 9 6 9 6-3.5 6-9 6-9-6-9-6zM4 4l16 16"/></svg></button></div>
+<button id="drift" class="ui" aria-label="Drift">DRIFT</button>
 <div id="pad" class="ui" aria-label="Steer"><div id="knob"></div></div>
 <div id="ped" class="ui"><button id="brake">BRAKE</button><button id="gas">GAS</button></div>
-<div id="keys" class="ui">Arrow keys or WASD to drive · drag to look around · C to centre · H to hide this</div>
+<div id="keys" class="ui">Arrow keys or WASD to drive · Space to drift · drag to look around · C to centre · H to hide this</div>
 <div id="load"><h1>เยาวราช หลังฝน<span>Yaowarat Road, after the rain</span></h1><div class="t"><div id="bar"></div></div><div id="msg">Loading</div></div>
 <div id="turn">Turn your phone sideways</div>
-<script>/*sizes*/window.OPUS_SIZES={"world.tex":3080805,"props.tex":2631732,"people.tex":1420246,"somchai.tex":227463,"signs.tex":777056,"lm0.webp":267616,"lm1.webp":437844,"ld0.webp":162608,"ld1.webp":299488,"street.bin":14084836};window.OPUS_HD=["somchai_hd.tex", "signs_hd.tex", "world_hd.tex", "people_hd.tex"];window.OPUS_V='88fecdcd'</script><script type="module" src="app.js?v=88fecdcd"></script>
+<script>/*sizes*/window.OPUS_SIZES={"world.tex":3080805,"props.tex":2631732,"people.tex":1420246,"somchai.tex":227463,"signs.tex":777056,"lm0.webp":267616,"lm1.webp":437844,"ld0.webp":162608,"ld1.webp":299488,"street.bin":14084836};window.OPUS_HD=["somchai_hd.tex", "signs_hd.tex", "world_hd.tex", "people_hd.tex"];window.OPUS_V='dbe3b25d'</script><script type="module" src="app.js?v=dbe3b25d"></script>
 </body></html>

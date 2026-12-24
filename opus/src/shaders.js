@@ -166,19 +166,7 @@ export const CABLE_FS = COMMON + `in float vA; in vec3 vP; layout(location=0) ou
 export const MARK_FS = COMMON + /* glsl */`
 in vec3 vP, vN; in vec2 vUv; in vec3 vT; in vec4 vM; flat in float vL; in vec3 vI; uniform sampler2DArray tA, tN; uniform float uRange; uniform sampler2D uNoise; layout(location=0) out vec4 o;` + LIB + `
 void main(){ vec3 V = normalize(uCam - vP); float w = texture(uNoise, vP.xz*.55).r*.6 + texture(uNoise, vP.xz*2.1).g*.4; float a = smoothstep(.30, .50, w)*.85; vec3 c = vT*.62*(vI*blobs(vP) + tukLight(vP, vec3(0., 1., 0.)) + under(vP)); o = vec4(fog(c, vP, V), a); }`;
-// ---- moving things: light from a grid of six-sided probes, their own lamps baked in, occlusion per vertex
-export const DYN_VS = VC + /* glsl */`
-in vec4 aS; in float aL; uniform mat4 uM; uniform sampler2D uPr; uniform vec4 uPg; /* ns, s0, ds, nl */ uniform float uRoadR;` + VERT_DEC + /* glsl */`
-out vec3 vI, vS; out float vAO;
-#ifdef STEER
-in vec4 aPL, aPR; uniform float uSteer;
-#endif
-#ifdef VAT
-uniform sampler2D uFr, uFn; uniform vec3 uFl; uniform float uFs, uPh, uNf;
-vec3 fpos(float f){ int w = textureSize(uFr, 0).x; int i = int(f)*int(uNf) + gl_VertexID; return texelFetch(uFr, ivec2(i % w, i / w), 0).xyz*uFs + uFl; }
-vec3 fnrm(float f){ int w = textureSize(uFn, 0).x; int i = int(f)*int(uNf) + gl_VertexID; return texelFetch(uFn, ivec2(i % w, i / w), 0).xyz*2. - 1.; }
-#endif
-const float LATS[7] = float[7](-9., -6.2, -3.2, 0., 3.2, 6.2, 9.);
+export const PROBE = /* glsl */`const float LATS[7] = float[7](-9., -6.2, -3.2, 0., 3.2, 6.2, 9.);
 /** the light arriving from direction n at world point p (six-sided probe, trilinear) */
 vec3 probe(vec3 p, vec3 n){ float a = atan(-p.z, p.x + uRoadR), s = a*uRoadR, l = length(p.xz + vec2(uRoadR, 0.)) - uRoadR; float fs = clamp((s - uPg.y)/uPg.z, 0., uPg.x - 1.001); float fl = 0.; for (int i = 0; i < 6; i++) if (l >= LATS[i]) fl = float(i) + clamp((l - LATS[i])/(LATS[i+1] - LATS[i]), 0., 1.); fl = min(fl, 5.999); float fz = clamp((p.y - .55)/1.35, 0., 1.);
   vec3 nb = vec3(n.x, -n.z, n.y); vec3 w = n*n; w = nb*nb; vec3 r = vec3(0.); float W = uPg.x*6.; float H = 14.;
@@ -186,12 +174,18 @@ vec3 probe(vec3 p, vec3 n){ float a = atan(-p.z, p.x + uRoadR), s = a*uRoadR, l 
     for (int z = 0; z < 2; z++) { float kz = z == 0 ? 1. - fz : fz; if (kz < .01) continue; float row = float(z)*7. + l0; vec3 A = texelFetch(uPr, ivec2(int(i0*6. + d), int(row)), 0).rgb, B = texelFetch(uPr, ivec2(int((i0 + 1.)*6. + d), int(row)), 0).rgb, C = texelFetch(uPr, ivec2(int(i0*6. + d), int(row + 1.)), 0).rgb, D = texelFetch(uPr, ivec2(int((i0 + 1.)*6. + d), int(row + 1.)), 0).rgb; q += kz*mix(mix(A*A, B*B, t), mix(C*C, D*D, t), u); }
     r += w[k]*q; }
   return r*uRange; }
+`;
+// ---- moving things: light from a grid of six-sided probes, their own lamps baked in, occlusion per vertex
+export const DYN_VS = VC + /* glsl */`
+in vec4 aS; in float aL; uniform mat4 uM; uniform sampler2D uPr; uniform vec4 uPg; /* ns, s0, ds, nl */ uniform float uRoadR;` + VERT_DEC + /* glsl */`
+out vec3 vI, vS; out float vAO;
+#ifdef STEER
+in vec4 aPL, aPR; uniform float uSteer;
+#endif
+` + PROBE + /* glsl */`
 void main(){ vec3 p = position, n = aN.xyz;
 #ifdef STEER
   p += (uSteer > 0. ? aPL.xyz : aPR.xyz)*(32767./65535.)*abs(uSteer);
-#endif
-#ifdef VAT
-  float f0 = floor(uPh), f1 = mod(f0 + 1., 16.), t = uPh - f0; p = mix(fpos(f0), fpos(f1), t); n = normalize(mix(fnrm(f0), fnrm(f1), t));
 #endif
   p = (uM*vec4(p, 1.)).xyz; n = normalize(mat3(uM)*n); vP = p; vN = n; vUv = aU.xy*uUvs; vT = dec2(aT.rgb)*2.; vM = vec4(aT.a, aU.z, dec2(aN.www).x*32., 0.); vL = aL; vS = dec2(aS.rgb)*2.; vAO = aS.a; vI = probe(p + n*.15, n); gl_Position = projectionMatrix*viewMatrix*vec4(p, 1.); }`;
 export const DYN_FS = COMMON + /* glsl */`
@@ -245,3 +239,49 @@ export const SKY_VS = VC + `out vec3 vD; void main(){ vD = position; vec4 p = pr
 export const SKY_FS = COMMON + `in vec3 vD; uniform sampler2D uNoise; uniform float uTime; uniform vec3 uFogC, uFogC2; layout(location=0) out vec4 o; void main(){ vec3 d = normalize(vD); float h = max(d.y, 0.); vec2 q = d.xz/(h + .22); float c = texture(uNoise, q*.045 + uTime*.0004).r*.6 + texture(uNoise, q*.13 - uTime*.0003).g*.3 + texture(uNoise, q*.41).b*.1; c = smoothstep(.36, .74, c); vec3 lo = uFogC, hi = vec3(.0065, .0075, .017); vec3 s = mix(uFogC2*1.0, hi, pow(clamp(h*1.5, 0., 1.), .55)); s = mix(lo, s, smoothstep(-.05, .16, d.y)); s += c*mix(vec3(.050, .026, .024), vec3(.016, .011, .017), clamp(h*1.4, 0., 1.))*smoothstep(-.02, .2, d.y); o = vec4(s, 1.); }`;
 export const STEAM_VS = VC + `in vec4 aI0; uniform float uTime; out vec2 vUv; out float vA; out vec3 vP; out float vS; void main(){ float t = fract(uTime*aI0.w + aI0.y*0.0 + float(gl_InstanceID)*.173); vec3 c = vec3(aI0.x, aI0.y + t*1.5, aI0.z) + vec3(sin(t*5. + float(gl_InstanceID))*.14, 0., cos(t*4. + float(gl_InstanceID)*1.7)*.12); float r = mix(.16, .62, t); vec3 R = vec3(viewMatrix[0][0], viewMatrix[1][0], viewMatrix[2][0]), U = vec3(viewMatrix[0][1], viewMatrix[1][1], viewMatrix[2][1]); vP = c + (R*position.x + U*position.y)*r; vUv = position.xy; vA = smoothstep(0., .15, t)*(1. - t)*.34; vS = float(gl_InstanceID); gl_Position = projectionMatrix*viewMatrix*vec4(vP, 1.); }`;
 export const STEAM_FS = COMMON + `in vec2 vUv; in float vA; in vec3 vP; in float vS; uniform sampler2D uNoise; uniform float uTime; layout(location=0) out vec4 o; void main(){ float d = length(vUv); float n = texture(uNoise, vUv*.12 + vec2(vS*.31, vS*.17 - uTime*.03)).r; float a = smoothstep(1., .1, d)*smoothstep(.25, .75, n)*vA; o = vec4(vec3(.52, .43, .34), a); }`;
+
+// ---- things that were part of the baked street until somebody drove into them: they carry their baked light with them, and take on the light of wherever they end up
+export const ITEM_VS = VC + /* glsl */`
+in vec4 aI; in float aL; uniform mat4 uM, uM0; uniform float uMoved; uniform vec3 uItint; uniform sampler2D uPr; uniform vec4 uPg; uniform float uRoadR;` + VERT_DEC + /* glsl */`
+out vec3 vI;
+` + PROBE + /* glsl */`
+void main(){ vec3 n0 = normalize(mat3(uM0)*aN.xyz), n = normalize(mat3(uM)*aN.xyz), p0 = (uM0*vec4(position, 1.)).xyz; vec3 p = (uM*vec4(position, 1.)).xyz; vP = p; vN = n; vUv = aU.xy*uUvs; vT = dec2(aT.rgb)*2.*uItint; vM = vec4(aT.a, aU.z, dec2(aN.www).x*32., 0.); vL = aL;
+  vec3 I = dec2(aI.rgb)*uRange; if (uMoved > 0.) { vec3 r = probe(p0 + n0*.15, n0); float ao = clamp(dot(I, vec3(.33))/max(dot(r, vec3(.33)), .03), .25, 1.15); I = mix(I, probe(p + n*.15, n)*ao*1.1, uMoved); } vI = I; gl_Position = projectionMatrix*viewMatrix*vec4(p, 1.); }`;
+// ---- soft shadows on the ground under anything loose, and under people's feet
+export const SHADOW_VS = VC + `in vec4 aS0, aS1; out vec2 vQ; flat out vec2 vH; flat out float vK; void main(){ vec2 h = aS1.xy + .30; vec2 q = position.xy*h; vQ = q; vH = aS1.xy; vK = aS0.w; vec3 p = aS0.xyz + vec3(q.x*aS1.z + q.y*aS1.w, 0., -q.x*aS1.w + q.y*aS1.z); gl_Position = projectionMatrix*viewMatrix*vec4(p, 1.); }`;
+export const SHADOW_FS = COMMON + `in vec2 vQ; flat in vec2 vH; flat in float vK; layout(location=0) out vec4 o; void main(){ vec2 d = abs(vQ) - vH + .06; float x = length(max(d, 0.)) + min(max(d.x, d.y), 0.) - .06; o = vec4(0., 0., 0., vK*smoothstep(.26, -.16, x)); }`;
+// ---- people with bones: every person on the street is one row of a texture (three texels a bone), so a kind of person costs one draw call
+export const PEOPLE_VS = VC + /* glsl */`
+in vec4 aB, aW; in float aRow; uniform sampler2D uBones; uniform sampler2D uPr; uniform vec4 uPg; uniform float uRoadR, uLayer;` + VERT_DEC + /* glsl */`
+out vec3 vI, vS; out float vAO;
+` + PROBE + /* glsl */`
+void main(){ int r = int(aRow + .5); vec4 a = vec4(0.), b = vec4(0.), c = vec4(0.); for (int k = 0; k < 4; k++) { float w = aW[k]; if (w <= 0.) continue; int i = int(aB[k] + .5)*3; a += w*texelFetch(uBones, ivec2(i, r), 0); b += w*texelFetch(uBones, ivec2(i + 1, r), 0); c += w*texelFetch(uBones, ivec2(i + 2, r), 0); }
+  vec4 q = vec4(position, 1.); vec3 p = vec3(dot(a, q), dot(b, q), dot(c, q)), n = normalize(vec3(dot(a.xyz, aN.xyz), dot(b.xyz, aN.xyz), dot(c.xyz, aN.xyz)));
+  vP = p; vN = n; vUv = aU.xy*uUvs; vT = vec3(1.); vM = vec4(aT.a, aU.z, 0., 0.); vL = uLayer; vS = vec3(0.); vAO = aT.r; vI = probe(p + n*.15, n); gl_Position = projectionMatrix*viewMatrix*vec4(p, 1.); }`;
+// ---- water in the air. Every particle is thrown once and flies by itself: place = start + throw, slowed by the air, pulled down. Lit by the street behind and around it and by the tuk-tuk's own lamps
+export const SPRAY_VS = VC + /* glsl */`
+in vec4 aA, aB, aC; /* start + birth, throw + life, size kind seed gain */ uniform float uTime, uRange; uniform vec3 uCam; uniform sampler2D uPr; uniform vec4 uPg; uniform float uRoadR; uniform vec4 uGlow, uGlowD, uHead, uHeadD; uniform float uTail;
+out vec2 vUv; flat out vec4 vK; out vec3 vP, vC; out float vA;
+` + PROBE + /* glsl */`
+void main(){ float t = uTime - aA.w, life = aB.w; vUv = position.xy; vK = vec4(aC.yz, 0., 0.); vA = 0.; vP = vec3(0.); vC = vec3(0.); if (t < 0. || t > life) { gl_Position = vec4(2., 2., 2., 1.); return; }
+  float u = t/life, kind = aC.y, drag = kind < .5 ? 1.1 : kind < 1.5 ? 3.0 : .5, g = kind < .5 ? 9.8 : kind < 1.5 ? .35 : 9.8; float e = (1. - exp(-drag*t))/drag; vec3 v = aB.xyz*exp(-drag*t); vec3 p = aA.xyz + aB.xyz*e; p.y -= g*(t - e)/drag; v.y -= g*e;
+  float size = aC.x*(kind < .5 ? 1. + 1.3*u : kind < 1.5 ? 1. + 3.0*sqrt(u) : 1.); vec3 R = vec3(viewMatrix[0][0], viewMatrix[1][0], viewMatrix[2][0]), U = vec3(viewMatrix[0][1], viewMatrix[1][1], viewMatrix[2][1]); vec2 ax = vec2(dot(v, R), dot(v, U)); float sp = length(ax); ax = sp > .05 ? ax/sp : vec2(0., 1.);
+  float len = kind < .5 ? size*(1. + min(sp*.16, 1.5)) : kind < 1.5 ? size : size + sp*.022; float wid = kind < 1.5 ? size : size; float c = cos(aC.z*40.), s = sin(aC.z*40.); vec3 X = R*ax.y - U*ax.x, Y = R*ax.x + U*ax.y; if (kind > .5 && kind < 1.5) { X = R*c + U*s; Y = -R*s + U*c; }
+  p += X*position.x*wid + Y*position.y*len; vP = p; float d = distance(p, uCam); vA = aC.w*smoothstep(0., kind < 1.5 ? .10 : .01, u)*(kind < 1.5 ? pow(1. - u, 1.3) : 1. - u*u)*smoothstep(.9, 2.6, d);
+  if (kind < 1.5) { // light from all round, more of it from beyond (drops pass light on), and what hangs on the tuk-tuk
+    vec3 L = (probe(p, vec3(0., 1., 0.)) + probe(p, normalize(vec3(p.x - uCam.x, .2, p.z - uCam.z)))*1.5 + probe(p, normalize(vec3(uCam.x - p.x, .2, uCam.z - p.z)))*.7)*.36; vec2 fw = vec2(uGlowD.y, -uGlowD.x); 
+    vec3 tail = vec3(uGlow.x - fw.x*1.55, .62, uGlow.z - fw.y*1.55) - p; float td = dot(tail, tail); L += vec3(1., .10, .05)*uTail*.62/(.22 + td); vec3 un = vec3(uGlow.x, .16, uGlow.z) - p; float ud = max(length(un.xz) - .7, 0.); L += vec3(1., .16, .60)*uGlow.w*.85*exp(-ud*ud*1.6)*exp(-p.y*1.7); L += vec3(.10, .55, .65)*.16/(.4 + dot(vec3(uGlow.x, 1.8, uGlow.z) - p, vec3(uGlow.x, 1.8, uGlow.z) - p)*.5);
+    vec3 h = p - uHead.xyz; float hd = length(h); L += vec3(1., .9, .72)*uHead.w*.16*smoothstep(.75, .97, dot(h/max(hd, .01), uHeadD.xyz))/(1. + hd*hd*.12); vC = L; } else vC = mix(vec3(14., 5.5, 1.2), vec3(5., 1.0, .12), u);
+  gl_Position = projectionMatrix*viewMatrix*vec4(p, 1.); }`;
+export const SPRAY_FS = COMMON + /* glsl */`
+in vec2 vUv; flat in vec4 vK; in vec3 vP, vC; in float vA; uniform sampler2D uNoise; uniform samplerCube uEnvA; uniform vec3 uCam, uEnvPA; uniform float uEnvK; layout(location=0) out vec4 o;
+void main(){ if (vA <= .002) discard; float r = dot(vUv, vUv); if (r > 1.) discard; float a; vec3 V = normalize(vP - uCam);
+  if (vK.x < .5) { /* a handful of drops in one sprite */ vec2 q = vUv*vec2(.085, .045) + vK.y*vec2(7.3, 3.1); float n = texture(uNoise, q*2.4).g*.45 + textureLod(uNoise, q*5.2, 0.).b*.55; a = smoothstep(.50, .72, n)*(1. - r)*(1. - r*.4)*1.25 + (1. - r)*(1. - r)*.10; }
+  else if (vK.x < 1.5) { float n = texture(uNoise, vUv*.10 + vK.y*vec2(3.7, 5.9)).r; a = (1. - r)*(1. - r)*(.35 + .9*n)*.36; }
+  else { a = 1. - r; o = vec4(vC*a*vA, 0.); return; }
+  a *= vA*smoothstep(-.01, .07, vP.y); vec3 back = uEnvK > 0. ? textureLod(uEnvA, normalize(V + vec3(0., .06, 0.)), 3.2).rgb : vec3(0.); vec3 c = vC*.95 + back*(vK.x < .5 ? .95 : .6); c = min(c, vec3(2.6)); o = vec4(c*a, a*(vK.x < .5 ? .30 : .5)); }`;
+// ---- the tracks tyres leave: water pushed aside, so the tar there is dull for a while; a bead of water stands at each edge
+export const TRACK_VS = VC + `in vec4 aK; /* across, along (m), birth, strength */ out vec4 vK; out vec3 vP; void main(){ vK = aK; vP = position; gl_Position = projectionMatrix*viewMatrix*vec4(position, 1.); }`;
+export const TRACK_FS = COMMON + `in vec4 vK; in vec3 vP; uniform sampler2D uNoise; layout(location=0) out vec4 o;` + LIB + /* glsl */`
+void main(){ float age = uTime - vK.z; float k = vK.w*smoothstep(9., 1.5, age); if (k < .01) discard; float x = abs(vK.x); float n = texture(uNoise, vP.xz*.9).r*.6 + texture(uNoise, vP.xz*3.7).g*.4; float close = smoothstep(.0, 1., age/9.); float body = smoothstep(1., .72, x + close*.35*n); float tread = .72 + .28*smoothstep(-.2, .3, sin(vK.y*95. + x*3.)*step(x, .8)); float a = body*k*(.42 + .26*n)*tread;
+  vec3 V = normalize(uCam - vP); vec3 R = reflect(-V, normalize(vec3((n - .5)*.5, 1., (n - .5)*.4))); float bead = smoothstep(.70, .86, x)*smoothstep(1., .90, x)*k*(1. - close); vec3 c = env(vP, R, .22, 0.)*bead*.55 + vec3(.010, .0095, .011)*a; o = vec4(c, a*.92); }`;

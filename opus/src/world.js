@@ -14,7 +14,7 @@ function movable(nm, m, R) {
 }
 export function buildWorld(renderer, pack, tex, lm, lmdir, noise) {
   const { J, get } = pack, U = { // uniforms every surface shares
-    uTime: { value: 0 }, uFogD: { value: 0.0085 }, uFogC: { value: new THREE.Color(0.030, 0.019, 0.020) }, uFogC2: { value: new THREE.Color(0.016, 0.013, 0.020) }, uCam: { value: new V3() }, uEnvK: { value: 0 }, uRoadR: { value: J.road.R },
+    uTime: { value: 0 }, uFogD: { value: 0.0085 }, uFogC: { value: new THREE.Color(0.050, 0.016, 0.050) }, uFogC2: { value: new THREE.Color(0.034, 0.012, 0.058) }, uCam: { value: new V3() }, uEnvK: { value: 0 }, uRoadR: { value: J.road.R },
     uHead: { value: new THREE.Vector4() }, uHeadD: { value: new THREE.Vector4() }, uGlow: { value: new THREE.Vector4() }, uGlowD: { value: new THREE.Vector4() },
     uBlob: { value: Array.from({ length: 8 }, () => new THREE.Vector4()) }, uBlobD: { value: Array.from({ length: 8 }, () => new THREE.Vector4(1, 0, .5, .5)) }, uRange: { value: J.irrRange }, uRes: { value: new THREE.Vector2(1, 1) }, uNoise: { value: noise }, uExtra: { value: 1 },
   };

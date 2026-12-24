@@ -149,8 +149,8 @@ void main(){
   o = vec4(fog(c, vP, V), 1.); }`;
 // ---- signs
 export const SIGN_VS = VC + `in vec4 aN; in vec4 aU; in float aL; uniform float uUvs; out vec2 vUv; out vec3 vP, vN; out float vE; flat out float vL; void main(){ vP = position; vN = aN.xyz; vUv = aU.xy*uUvs; float e = aN.w; vE = e*e*32.; vL = aL; gl_Position = projectionMatrix*viewMatrix*vec4(position, 1.); }`;
-export const SIGN_FS = COMMON + `in vec2 vUv; in vec3 vP, vN; in float vE; flat in float vL; uniform sampler2DArray tA; layout(location=0) out vec4 o;` + LIB + `void main(){ vec3 V = normalize(uCam - vP), N = normalize(vN); vec3 a = texture(tA, vec3(vUv, vL)).rgb; vec3 c = a*vE + a*.05; float nv = max(dot(N, V), .02); vec3 R = reflect(-V, N); c += env(vP, R, .12, lodOf(R))*(.03 + .5*pow(max(1. - nv, 0.), 5.)); o = vec4(fog(c, vP, V), 1.); }`;
-export const GLASS_VS = VC + `in vec4 aN; out vec3 vP, vN; 
+export const SIGN_FS = COMMON + `in vec2 vUv; in vec3 vP, vN; in float vE; flat in float vL; uniform sampler2DArray tA; layout(location=0) out vec4 o;` + LIB + `void main(){ vec3 V = normalize(uCam - vP), N = normalize(vN); vec3 a = texture(tA, vec3(vUv, vL)).rgb; vec3 c = a*vE*1.12 + a*.05; float nv = max(dot(N, V), .02); vec3 R = reflect(-V, N); c += env(vP, R, .12, lodOf(R))*(.03 + .5*pow(max(1. - nv, 0.), 5.)); o = vec4(fog(c, vP, V), 1.); }`;
+export const GLASS_VS = VC + `in vec4 aN; in vec4 aT; out vec3 vP, vN; out float vTint; 
 #ifdef DYN
 uniform mat4 uM;
 #endif
@@ -158,20 +158,20 @@ void main(){ vec3 p = position, n = aN.xyz;
 #ifdef DYN
  p = (uM*vec4(p, 1.)).xyz; n = mat3(uM)*n;
 #endif
- vP = p; vN = n; gl_Position = projectionMatrix*viewMatrix*vec4(p, 1.); }`;
-export const GLASS_FS = COMMON + `in vec3 vP, vN; layout(location=0) out vec4 o;` + LIB + `void main(){ vec3 V = normalize(uCam - vP), N = normalize(vN); if (dot(N, V) < 0.) N = -N; float nv = max(dot(N, V), .02); float f = .05 + .95*pow(max(1. - nv, 0.), 5.); vec3 R = reflect(-V, N); vec3 c = env(vP, R, .03, lodOf(R))*f*1.25; o = vec4(c, clamp(f + .06, 0., 1.)); }`;
+ vTint = max(aT.a - .55, 0.)*2.; vP = p; vN = n; gl_Position = projectionMatrix*viewMatrix*vec4(p, 1.); }`;
+export const GLASS_FS = COMMON + `in vec3 vP, vN; in float vTint; layout(location=0) out vec4 o;` + LIB + `void main(){ vec3 V = normalize(uCam - vP), N = normalize(vN); if (dot(N, V) < 0.) N = -N; float nv = max(dot(N, V), .02); float f = .05 + .95*pow(max(1. - nv, 0.), 5.); vec3 R = reflect(-V, N); vec3 c = env(vP, R, .03, lodOf(R))*f*1.25; o = vec4(c, clamp(f + .06 + vTint, 0., 1.)); }`;
 // ---- cables: ribbons that never get thinner than a pixel; they fade instead, so they do not crawl
 export const CABLE_VS = VC + `in vec4 aX; uniform vec2 uRes; uniform vec3 uCam; out float vA; out vec3 vP; void main(){ vec3 V = normalize(uCam - position); vec3 s = normalize(cross(aX.xyz, V)); vec4 c = projectionMatrix*viewMatrix*vec4(position, 1.); float r = aX.w*.05; float px = abs(r)*projectionMatrix[1][1]*uRes.y*.5/max(c.w, .01); float k = max(1., .72/max(px, 1e-4)); vA = 1./k; vP = position + s*r*k; gl_Position = projectionMatrix*viewMatrix*vec4(vP, 1.); }`;
 export const CABLE_FS = COMMON + `in float vA; in vec3 vP; layout(location=0) out vec4 o;` + LIB + `void main(){ vec3 V = normalize(uCam - vP); o = vec4(fog(vec3(.012, .011, .013), vP, V), vA*.96); }`;
 export const MARK_FS = COMMON + /* glsl */`
 in vec3 vP, vN; in vec2 vUv; in vec3 vT; in vec4 vM; flat in float vL; in vec3 vI; uniform sampler2DArray tA, tN; uniform float uRange; uniform sampler2D uNoise; layout(location=0) out vec4 o;` + LIB + `
 void main(){ vec3 V = normalize(uCam - vP); float w = texture(uNoise, vP.xz*.55).r*.6 + texture(uNoise, vP.xz*2.1).g*.4; float a = smoothstep(.30, .50, w)*.85; vec3 c = vT*.62*(vI*blobs(vP) + tukLight(vP, vec3(0., 1., 0.)) + under(vP)); o = vec4(fog(c, vP, V), a); }`;
-export const PROBE = /* glsl */`const float LATS[7] = float[7](-9., -6.2, -3.2, 0., 3.2, 6.2, 9.);
+export const PROBE = /* glsl */`const float LATS[11] = float[11](-13., -11., -9., -6.2, -3.2, 0., 3.2, 6.2, 9., 11., 13.);
 /** the light arriving from direction n at world point p (six-sided probe, trilinear) */
-vec3 probe(vec3 p, vec3 n){ float a = atan(-p.z, p.x + uRoadR), s = a*uRoadR, l = length(p.xz + vec2(uRoadR, 0.)) - uRoadR; float fs = clamp((s - uPg.y)/uPg.z, 0., uPg.x - 1.001); float fl = 0.; for (int i = 0; i < 6; i++) if (l >= LATS[i]) fl = float(i) + clamp((l - LATS[i])/(LATS[i+1] - LATS[i]), 0., 1.); fl = min(fl, 5.999); float fz = clamp((p.y - .55)/1.35, 0., 1.);
-  vec3 nb = vec3(n.x, -n.z, n.y); vec3 w = n*n; w = nb*nb; vec3 r = vec3(0.); float W = uPg.x*6.; float H = 14.;
+vec3 probe(vec3 p, vec3 n){ float a = atan(-p.z, p.x + uRoadR), s = a*uRoadR, l = length(p.xz + vec2(uRoadR, 0.)) - uRoadR; float fs = clamp((s - uPg.y)/uPg.z, 0., uPg.x - 1.001); float fl = 0.; for (int i = 0; i < 10; i++) if (l >= LATS[i]) fl = float(i) + clamp((l - LATS[i])/(LATS[i+1] - LATS[i]), 0., 1.); fl = min(fl, 9.999); float fz = clamp((p.y - .55)/1.35, 0., 1.);
+  vec3 nb = vec3(n.x, -n.z, n.y); vec3 w = n*n; w = nb*nb; vec3 r = vec3(0.);
   for (int k = 0; k < 3; k++) { float d = float(k)*2. + (nb[k] < 0. ? 1. : 0.); float i0 = floor(fs), t = fs - i0; float l0 = floor(fl), u = fl - l0; vec3 q = vec3(0.);
-    for (int z = 0; z < 2; z++) { float kz = z == 0 ? 1. - fz : fz; if (kz < .01) continue; float row = float(z)*7. + l0; vec3 A = texelFetch(uPr, ivec2(int(i0*6. + d), int(row)), 0).rgb, B = texelFetch(uPr, ivec2(int((i0 + 1.)*6. + d), int(row)), 0).rgb, C = texelFetch(uPr, ivec2(int(i0*6. + d), int(row + 1.)), 0).rgb, D = texelFetch(uPr, ivec2(int((i0 + 1.)*6. + d), int(row + 1.)), 0).rgb; q += kz*mix(mix(A*A, B*B, t), mix(C*C, D*D, t), u); }
+    for (int z = 0; z < 2; z++) { float kz = z == 0 ? 1. - fz : fz; if (kz < .01) continue; float row = float(z)*11. + l0; vec3 A = texelFetch(uPr, ivec2(int(i0*6. + d), int(row)), 0).rgb, B = texelFetch(uPr, ivec2(int((i0 + 1.)*6. + d), int(row)), 0).rgb, C = texelFetch(uPr, ivec2(int(i0*6. + d), int(row + 1.)), 0).rgb, D = texelFetch(uPr, ivec2(int((i0 + 1.)*6. + d), int(row + 1.)), 0).rgb; q += kz*mix(mix(A*A, B*B, t), mix(C*C, D*D, t), u); }
     r += w[k]*q; }
   return r*uRange; }
 `;
@@ -189,7 +189,7 @@ void main(){ vec3 p = position, n = aN.xyz;
 #endif
   p = (uM*vec4(p, 1.)).xyz; n = normalize(mat3(uM)*n); vP = p; vN = n; vUv = aU.xy*uUvs; vT = dec2(aT.rgb)*2.; vM = vec4(aT.a, aU.z, dec2(aN.www).x*32., 0.); vL = aL; vS = dec2(aS.rgb)*2.; vAO = aS.a; vI = probe(p + n*.15, n); gl_Position = projectionMatrix*viewMatrix*vec4(p, 1.); }`;
 export const DYN_FS = COMMON + /* glsl */`
-in vec3 vP, vN, vI, vS; in vec2 vUv; in vec3 vT; in vec4 vM; in float vAO; flat in float vL; uniform sampler2DArray tA, tN; uniform float uLamp, uSelf, uGain; uniform vec3 uTint; layout(location=0) out vec4 o;
+in vec3 vP, vN, vI, vS; in vec2 vUv; in vec3 vT; in vec4 vM; in float vAO; flat in float vL; uniform sampler2DArray tA, tN; uniform float uLamp, uSelf, uGain, uShine; uniform vec3 uTint, uKey, uKeyD; layout(location=0) out vec4 o;
 ` + LIB + /* glsl */`
 void main(){ vec4 a = texture(tA, vec3(vUv, vL));
 #ifdef CUT
@@ -207,7 +207,7 @@ void main(){ vec4 a = texture(tA, vec3(vUv, vL));
   rough = clamp(nt.z*rough*2., .03, 1.);
 #endif
   rough = aaRough(rough, vN); vec3 G = N; N = bump(N, vP, vUv, nx, 1.); vec3 alb = a.rgb*max(vT, 0.)*uTint; float nv = max(dot(N, V), .02);
-  float up = dot(N, vec3(0., 1., 0.)) - dot(G, vec3(0., 1., 0.)); float sky = clamp(vAO, 0., 1.), ao = pow(sky, .62)*1.08; vec3 li = max(vI, 0.), sl = max(vS, 0.); sl = mix(sl, vec3(dot(sl, vec3(.33))), .4); /* (at a multisampled edge these can be read from just outside the triangle) */ vec3 irr = li*ao*uGain*clamp(1. + up*1.1 + dot(N - G, V)*.7, .25, 2.) + sl*uSelf;
+  float up = dot(N, vec3(0., 1., 0.)) - dot(G, vec3(0., 1., 0.)); float sky = clamp(vAO, 0., 1.), ao = pow(sky, .62)*1.08; vec3 li = max(vI, 0.), sl = max(vS, 0.); sl = mix(sl, vec3(dot(sl, vec3(.33))), .4); /* (at a multisampled edge these can be read from just outside the triangle) */ vec3 irr = li*ao*uGain*clamp(1. + up*1.1 + dot(N - G, V)*.7, .25, 2.) + sl*uSelf + uKey*sq(clamp(dot(N, uKeyD)*.5 + .5, 0., 1.))*(.35 + .65*ao);
   float glow = vM.z; if (glow > 0.) glow = glow > 1.5 ? glow*uLamp : glow;
   vec3 c = alb*(1. - metal)*irr + alb*glow; vec3 F0 = mix(vec3(.04), alb, metal), R = reflect(-V, N); float so = clamp(.30 + sky*1.9, 0., 1.);
 #ifdef CUT
@@ -220,11 +220,11 @@ void main(){ vec4 a = texture(tA, vec3(vUv, vL));
 #else
    .07;
 #endif
-   c += (E*so + sl*uSelf*.35)*brdf(F0, rough, nv);
+   c += (E*so*uShine + sl*uSelf*.35 + uKey*metal*.25*sky)*brdf(F0, rough, nv);
 #ifdef PAINT
   vec3 R2 = reflect(-V, G); float l2 = lodOf(R2);
   // clear lacquer over the paint
-  if (metal > .05 && metal < .6) { float f = .04 + .96*pow(clamp(1. - dot(G, V), 0., 1.), 5.); c = c*(1. - f*so) + env(vP, R2, .035, l2)*f*so*1.1; }
+  if (metal > .05 && metal < .6) { float f = .04 + .96*pow(clamp(1. - dot(G, V), 0., 1.), 5.); c = c*(1. - f*so) + env(vP, R2, .035, l2)*f*so*1.1*uShine; }
 #endif
   o = vec4(fog(c, vP, V), 
 #ifdef CUT
@@ -236,7 +236,7 @@ void main(){ vec4 a = texture(tA, vec3(vUv, vL));
 export const DSIGN_VS = VC + `in vec4 aN; in vec4 aU; in float aL; uniform float uUvs; uniform mat4 uM; out vec2 vUv; out vec3 vP, vN; out float vE; flat out float vL; void main(){ vP = (uM*vec4(position, 1.)).xyz; vN = mat3(uM)*aN.xyz; vUv = aU.xy*uUvs; float e = aN.w; vE = e*e*32.; vL = aL; gl_Position = projectionMatrix*viewMatrix*vec4(vP, 1.); }`;
 // ---- the night: city glow on low cloud
 export const SKY_VS = VC + `out vec3 vD; void main(){ vD = position; vec4 p = projectionMatrix*mat4(mat3(viewMatrix))*vec4(position*100., 1.); gl_Position = p.xyww; }`;
-export const SKY_FS = COMMON + `in vec3 vD; uniform sampler2D uNoise; uniform float uTime; uniform vec3 uFogC, uFogC2; layout(location=0) out vec4 o; void main(){ vec3 d = normalize(vD); float h = max(d.y, 0.); vec2 q = d.xz/(h + .22); float c = texture(uNoise, q*.045 + uTime*.0004).r*.6 + texture(uNoise, q*.13 - uTime*.0003).g*.3 + texture(uNoise, q*.41).b*.1; c = smoothstep(.36, .74, c); vec3 lo = uFogC, hi = vec3(.0065, .0075, .017); vec3 s = mix(uFogC2*1.0, hi, pow(clamp(h*1.5, 0., 1.), .55)); s = mix(lo, s, smoothstep(-.05, .16, d.y)); s += c*mix(vec3(.050, .026, .024), vec3(.016, .011, .017), clamp(h*1.4, 0., 1.))*smoothstep(-.02, .2, d.y); o = vec4(s, 1.); }`;
+export const SKY_FS = COMMON + `in vec3 vD; uniform sampler2D uNoise; uniform float uTime; uniform vec3 uFogC, uFogC2; layout(location=0) out vec4 o; void main(){ vec3 d = normalize(vD); float h = max(d.y, 0.); vec2 q = d.xz/(h + .22); float c = texture(uNoise, q*.045 + uTime*.0004).r*.6 + texture(uNoise, q*.13 - uTime*.0003).g*.3 + texture(uNoise, q*.41).b*.1; c = smoothstep(.36, .74, c); vec3 lo = uFogC, hi = vec3(.0095, .0045, .030); float az = .5 + .5*dot(normalize(d.xz + 1e-4), normalize(vec2(-.25, -1.))); vec3 s = mix(vec3(.062, .012, .088), hi, pow(clamp(h*1.55, 0., 1.), .62)); s += vec3(.20, .030, .125)*exp(-h*9.)*(.35 + .65*az*az); s = mix(lo, s, smoothstep(-.05, .10, d.y)); s += c*mix(vec3(.105, .026, .088), vec3(.020, .009, .040), clamp(h*1.5, 0., 1.))*smoothstep(-.02, .2, d.y); o = vec4(s, 1.); }`;
 export const STEAM_VS = VC + `in vec4 aI0; uniform float uTime; out vec2 vUv; out float vA; out vec3 vP; out float vS; void main(){ float t = fract(uTime*aI0.w + aI0.y*0.0 + float(gl_InstanceID)*.173); vec3 c = vec3(aI0.x, aI0.y + t*1.5, aI0.z) + vec3(sin(t*5. + float(gl_InstanceID))*.14, 0., cos(t*4. + float(gl_InstanceID)*1.7)*.12); float r = mix(.16, .62, t); vec3 R = vec3(viewMatrix[0][0], viewMatrix[1][0], viewMatrix[2][0]), U = vec3(viewMatrix[0][1], viewMatrix[1][1], viewMatrix[2][1]); vP = c + (R*position.x + U*position.y)*r; vUv = position.xy; vA = smoothstep(0., .15, t)*(1. - t)*.34; vS = float(gl_InstanceID); gl_Position = projectionMatrix*viewMatrix*vec4(vP, 1.); }`;
 export const STEAM_FS = COMMON + `in vec2 vUv; in float vA; in vec3 vP; in float vS; uniform sampler2D uNoise; uniform float uTime; layout(location=0) out vec4 o; void main(){ float d = length(vUv); float n = texture(uNoise, vUv*.12 + vec2(vS*.31, vS*.17 - uTime*.03)).r; float a = smoothstep(1., .1, d)*smoothstep(.25, .75, n)*vA; o = vec4(vec3(.52, .43, .34), a); }`;
 

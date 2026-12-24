@@ -43,7 +43,7 @@ export function buildWorld(renderer, pack, tex, lm, lmdir, noise) {
   const buckets = new Map(), bucket = (g, c, lod) => { const k = g + '|' + c + '|' + lod; if (!buckets.has(k)) buckets.set(k, { g, c, lod, inst: [], loose: [], nv: 0, ni: 0 }); return buckets.get(k); };
   J.inst.forEach(([nm, m, t, io, c], n) => {
     const s = J.shared[nm], sc = Math.hypot(m[0], m[1], m[2]), size = s.r * sc, mv = movable(nm, m, J.road.R); let ref = null;
-    if (mv) { ref = { ...mv, nm, m, t, n, hide: [], light: irrAll.slice(io * 4, (io + s.n) * 4), extra: [] }; items.push(ref); types[nm] = types[nm] || typeOf(s); }
+    if (mv) { ref = { ...mv, nm, mx: m, t, n, hide: [], light: irrAll.slice(io * 4, (io + s.n) * 4), extra: [] }; items.push(ref); types[nm] = types[nm] || typeOf(s); }
     else { const k = /^v\|\('(pole|cart)'/.exec(nm); if (k) solids.push({ kind: k[1], m }); }
     const add = (sh, lod, map) => { const b = bucket(s.g, c, lod); b.inst.push([sh, m, t, io, map, ref]); b.nv += sh.n; b.ni += J.blocks[sh.i][2]; };
     if (s.g === 'h') { const a = Math.atan2(-m[11], m[9] + J.road.R) * J.road.R, hc = c + (((a - J.road.SOF) / J.road.CH) % 1 > .5 ? .5 : 0); const put = (sh, lod, map) => { const b = bucket('h', hc, lod); b.inst.push([sh, m, t, io, map]); b.nv += sh.n; b.ni += J.blocks[sh.i][2]; }; put(s, 1); put(J.shared[s.lo_], 2, get(J.shared[s.lo_].map)); } else add(s, size < 0.62 ? 1 : s.far ? 3 : 0);

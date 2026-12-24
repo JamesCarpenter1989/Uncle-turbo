@@ -6,7 +6,7 @@ export class Drive {
   constructor(J, road) {
     this.road = road; this.R = J.road.R; this.HR = J.road.HR;
     Object.assign(this, { s: 4, l: 1.7, h: 4 / J.road.R, v: 0, steer: 0, spin: 0, spinF: 0, roll: 0, rv: 0, pitch: 0, pv: 0, bob: 0, t: 0, hit: 0, acc: 0 }); // as in the first version
-    Object.assign(this, { beta: 0, bv: 0, dr: 0, lift: 0, liftT: -1, liftS: 0, hold: 0, cool: 0, ks: 0, kl: 0, kh: 0, up: 0, push: 0, y: 0, gp: 0, gr: 0, solid: 0, stuck: 0, scrape: 0, slip: 0, free: 0 });
+    Object.assign(this, { beta: 0, bv: 0, dr: 0, lift: 0, liftT: -1, liftS: 0, hold: 0, cool: 0, ks: 0, kl: 0, kh: 0, up: 0, push: 0, y: 0, gp: 0, gr: 0, solid: 0, stuck: 0, scrape: 0, slip: 0, free: 0, dir: 0, tries: 0, back: 0, ease: 0 });
   }
   rel() { return wrap(this.h - this.s / this.R); }
   /** heading of the body, not of the path */
@@ -45,10 +45,15 @@ export class Drive {
     }
     // the ends of the stretch
     if (this.s > 127) { this.s = 127; this.v = Math.min(this.v, 0) || (Math.cos(this.rel()) < 0 ? this.v : 0); } if (this.s < -42) { this.s = -42; if (Math.cos(this.rel()) > 0) this.v = Math.max(0, this.v); else this.v = Math.min(0, this.v); }
-    this.solid = 0; if (world) world.collide(this, dt, I);
-    // nose against something that will not move and the gas still on: it works its way round, one way or the other
-    this.stuck = this.solid && Math.abs(this.v) < .9 && (I.gas || I.brake) ? this.stuck + dt : Math.max(0, this.stuck - dt * 2); if (this.stuck > .22) { const d = Math.abs(I.steer) > .2 ? -Math.sign(I.steer) : this.free || 1; this.h += d * 1.5 * dt * (I.gas ? 1 : -1); }
-    this.lifting(dt, I, w); this.springs(dt, v0, w);
+    const end = (this.s >= 127 && Math.cos(this.rel()) > -.2) || (this.s <= -42 && Math.cos(this.rel()) < .2); this.solid = 0; if (world) world.collide(this, dt, I); if (end) { this.solid = 1; this.free = (Math.sign(this.l) || 1) * (this.s > 0 ? 1 : -1); } // the end of the street turns you round
+    this.unstick(dt, I); this.lifting(dt, I, w); this.springs(dt, v0, w);
+  }
+  /** nose against something that will not move and the gas still on: turn away from it; if that is not enough, back off a little and try again, the other way if need be */
+  unstick(dt, I) {
+    if (this.back > 0) { this.back -= dt; this.v = Math.max(this.v - 9 * dt, -2.4); this.h += this.dir * 1.0 * dt; if (this.back <= 0 || !I.gas) { this.back = 0; this.v = 0; } return; }
+    const held = this.solid && Math.abs(this.v) < 1.7 && I.gas; if (held) { if (!this.stuck) { if (!this.dir || !this.tries) this.dir = Math.abs(I.steer) > .2 ? -Math.sign(I.steer) : this.free || 1; } this.stuck += dt; this.ease = 0; } else if (this.stuck) { this.ease += dt; if (this.ease > .35) this.stuck = 0; } if (this.v > 3.2) { this.tries = 0; this.dir = 0; }
+    if (this.stuck > .10 && held) { if (Math.abs(I.steer) > .4) this.dir = -Math.sign(I.steer); this.h += this.dir * 1.9 * dt; if (this.stuck > .3 && !this.up && Math.abs(this.l) > this.HR - .9) this.up = Math.sign(this.l); }
+    if (this.stuck > 1.15) { this.stuck = 0; this.back = .6 + .3 * Math.min(4, this.tries); if (++this.tries % 2 === 0) this.dir *= -1; }
   }
   /** a long hard turn at speed lifts the inside wheel; it always comes down again by itself */
   lifting(dt, I, w) {

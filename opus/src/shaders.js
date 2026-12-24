@@ -265,21 +265,21 @@ out vec2 vUv; flat out vec4 vK; out vec3 vP, vC; out float vA;
 ` + PROBE + /* glsl */`
 void main(){ float t = uTime - aA.w, life = aB.w; vUv = position.xy; vK = vec4(aC.yz, 0., 0.); vA = 0.; vP = vec3(0.); vC = vec3(0.); if (t < 0. || t > life) { gl_Position = vec4(2., 2., 2., 1.); return; }
   float u = t/life, kind = aC.y, drag = kind < .5 ? 1.1 : kind < 1.5 ? 3.0 : .5, g = kind < .5 ? 9.8 : kind < 1.5 ? .35 : 9.8; float e = (1. - exp(-drag*t))/drag; vec3 v = aB.xyz*exp(-drag*t); vec3 p = aA.xyz + aB.xyz*e; p.y -= g*(t - e)/drag; v.y -= g*e;
-  float size = aC.x*(kind < .5 ? 1. + 1.3*u : kind < 1.5 ? 1. + 3.0*sqrt(u) : 1.); vec3 R = vec3(viewMatrix[0][0], viewMatrix[1][0], viewMatrix[2][0]), U = vec3(viewMatrix[0][1], viewMatrix[1][1], viewMatrix[2][1]); vec2 ax = vec2(dot(v, R), dot(v, U)); float sp = length(ax); ax = sp > .05 ? ax/sp : vec2(0., 1.);
-  float len = kind < .5 ? size*(1. + min(sp*.16, 1.5)) : kind < 1.5 ? size : size + sp*.022; float wid = kind < 1.5 ? size : size; float c = cos(aC.z*40.), s = sin(aC.z*40.); vec3 X = R*ax.y - U*ax.x, Y = R*ax.x + U*ax.y; if (kind > .5 && kind < 1.5) { X = R*c + U*s; Y = -R*s + U*c; }
+  float size = aC.x*(kind < .5 ? 1. + 1.6*u : kind < 1.5 ? 1. + 3.0*sqrt(u) : 1.); vec3 R = vec3(viewMatrix[0][0], viewMatrix[1][0], viewMatrix[2][0]), U = vec3(viewMatrix[0][1], viewMatrix[1][1], viewMatrix[2][1]); vec2 ax = vec2(dot(v, R), dot(v, U)); float sp = length(ax); ax = sp > .05 ? ax/sp : vec2(0., 1.);
+  float len = kind < .5 ? size*(1. + min(sp*.24, 2.2)) : kind < 1.5 ? size : size + sp*.022; float wid = kind < 1.5 ? size : size; float c = cos(aC.z*40.), s = sin(aC.z*40.); vec3 X = R*ax.y - U*ax.x, Y = R*ax.x + U*ax.y; if (kind > .5 && kind < 1.5) { X = R*c + U*s; Y = -R*s + U*c; }
   p += X*position.x*wid + Y*position.y*len; vP = p; float d = distance(p, uCam); vA = aC.w*smoothstep(0., kind < 1.5 ? .10 : .01, u)*(kind < 1.5 ? pow(1. - u, 1.3) : 1. - u*u)*smoothstep(.9, 2.6, d);
   if (kind < 1.5) { // light from all round, more of it from beyond (drops pass light on), and what hangs on the tuk-tuk
     vec3 L = (probe(p, vec3(0., 1., 0.)) + probe(p, normalize(vec3(p.x - uCam.x, .2, p.z - uCam.z)))*1.5 + probe(p, normalize(vec3(uCam.x - p.x, .2, uCam.z - p.z)))*.7)*.36; vec2 fw = vec2(uGlowD.y, -uGlowD.x); 
     vec3 tail = vec3(uGlow.x - fw.x*1.55, .62, uGlow.z - fw.y*1.55) - p; float td = dot(tail, tail); L += vec3(1., .10, .05)*uTail*.62/(.22 + td); vec3 un = vec3(uGlow.x, .16, uGlow.z) - p; float ud = max(length(un.xz) - .7, 0.); L += vec3(1., .16, .60)*uGlow.w*.85*exp(-ud*ud*1.6)*exp(-p.y*1.7); L += vec3(.10, .55, .65)*.16/(.4 + dot(vec3(uGlow.x, 1.8, uGlow.z) - p, vec3(uGlow.x, 1.8, uGlow.z) - p)*.5);
-    vec3 h = p - uHead.xyz; float hd = length(h); L += vec3(1., .9, .72)*uHead.w*.16*smoothstep(.75, .97, dot(h/max(hd, .01), uHeadD.xyz))/(1. + hd*hd*.12); vC = L; } else vC = mix(vec3(14., 5.5, 1.2), vec3(5., 1.0, .12), u);
+    vec3 h = p - uHead.xyz; float hd = length(h); L += vec3(1., .9, .72)*uHead.w*.16*smoothstep(.75, .97, dot(h/max(hd, .01), uHeadD.xyz))/(1. + hd*hd*.12); vC = mix(L, vec3(dot(L, vec3(.3, .5, .2))), .30); } else vC = mix(vec3(14., 5.5, 1.2), vec3(5., 1.0, .12), u);
   gl_Position = projectionMatrix*viewMatrix*vec4(p, 1.); }`;
 export const SPRAY_FS = COMMON + /* glsl */`
-in vec2 vUv; flat in vec4 vK; in vec3 vP, vC; in float vA; uniform sampler2D uNoise; uniform samplerCube uEnvA; uniform vec3 uCam, uEnvPA; uniform float uEnvK; layout(location=0) out vec4 o;
+in vec2 vUv; flat in vec4 vK; in vec3 vP, vC; in float vA; uniform sampler2D uNoise, uDrops; uniform samplerCube uEnvA; uniform vec3 uCam; uniform float uEnvK; layout(location=0) out vec4 o;
 void main(){ if (vA <= .002) discard; float r = dot(vUv, vUv); if (r > 1.) discard; float a; vec3 V = normalize(vP - uCam);
-  if (vK.x < .5) { /* a handful of drops in one sprite */ vec2 q = vUv*vec2(.085, .045) + vK.y*vec2(7.3, 3.1); float n = texture(uNoise, q*2.4).g*.45 + textureLod(uNoise, q*5.2, 0.).b*.55; a = smoothstep(.50, .72, n)*(1. - r)*(1. - r*.4)*1.25 + (1. - r)*(1. - r)*.10; }
-  else if (vK.x < 1.5) { float n = texture(uNoise, vUv*.10 + vK.y*vec2(3.7, 5.9)).r; a = (1. - r)*(1. - r)*(.35 + .9*n)*.36; }
+  if (vK.x < .5) { /* a handful of drops in one sprite; far off they melt into a haze by themselves */ float q = floor(vK.y*16.); vec2 c = vec2(mod(q, 4.), floor(q/4.)); vec2 uv = (c + clamp(vUv*vec2(mod(q*7., 2.) < 1. ? .5 : -.5, .5) + .5, .02, .98))*.25; a = texture(uDrops, uv).r*smoothstep(1., .35, r)*1.5; }
+  else if (vK.x < 1.5) { float n = texture(uNoise, vUv*.055 + vK.y*vec2(3.7, 5.9)).r; a = (1. - r)*(1. - r)*smoothstep(.12, .85, n + .18*(1. - r))*.20; }
   else { a = 1. - r; o = vec4(vC*a*vA, 0.); return; }
-  a *= vA*smoothstep(-.01, .07, vP.y); vec3 back = uEnvK > 0. ? textureLod(uEnvA, normalize(V + vec3(0., .06, 0.)), 3.2).rgb : vec3(0.); vec3 c = vC*.95 + back*(vK.x < .5 ? .95 : .6); c = min(c, vec3(2.6)); o = vec4(c*a, a*(vK.x < .5 ? .30 : .5)); }`;
+  a *= vA*smoothstep(-.01, .07, vP.y); vec3 back = uEnvK > 0. ? textureLod(uEnvA, normalize(V + vec3(0., .06, 0.)), 3.2).rgb : vec3(0.); vec3 c = (vC*.70 + back*.75)*(vK.x < .5 ? 1.25 : .62); c = min(c, vec3(2.4)); o = vec4(c*a, a*(vK.x < .5 ? .35 : .55)); }`;
 // ---- the tracks tyres leave: water pushed aside, so the tar there is dull for a while; a bead of water stands at each edge
 export const TRACK_VS = VC + `in vec4 aK; /* across, along (m), birth, strength */ out vec4 vK; out vec3 vP; void main(){ vK = aK; vP = position; gl_Position = projectionMatrix*viewMatrix*vec4(position, 1.); }`;
 export const TRACK_FS = COMMON + `in vec4 vK; in vec3 vP; uniform sampler2D uNoise; layout(location=0) out vec4 o;` + LIB + /* glsl */`

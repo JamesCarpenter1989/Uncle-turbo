@@ -55,7 +55,13 @@ export class People {
   step(dt, D, cam) {
     this.t += dt; const R = this.road; this.cam = cam; for (const p of this.list) this.think(p, dt, D);
     // whatever else happens, nobody is ever inside the tuk-tuk
-    const [fs, fl] = D.fwd(); this.touch = 0; for (const p of this.list) { if (p.inside || Math.abs(p.s - D.s) > 3 || Math.abs(p.l - D.l) > 3) continue; for (const [o, r] of TUK.circles) { const x = p.s - (D.s + fs * o), y = p.l - (D.l + fl * o), d = Math.hypot(x, y), pen = r + .20 - d; if (pen <= 0) continue; const w = R.edge - .19; let ns = x / (d || 1), nl = y / (d || 1); p.s += ns * pen; p.l += nl * pen; if (Math.abs(p.l) > w) { p.l = Math.sign(p.l) * w; const left = r + .20 - Math.hypot(p.s - (D.s + fs * o), p.l - (D.l + fl * o)); if (left > 0) p.s += (Math.sign(ns) || 1) * left; } if (p.mode === 'leap') { p.to[0] += ns * pen; p.to[1] = clamp(p.to[1] + nl * pen, -w, w); p.from[0] += ns * pen; } else if (p.mode !== 'leap' && p.cool <= 0) this.flee(p, D, .1); this.touch = Math.max(this.touch, pen); } }
+    const [fs, fl] = D.fwd(), w = R.edge - .19, C = TUK.circles.map(([o, r]) => [D.s + fs * o, D.l + fl * o, r + .20]), deep = (s, l) => { let m = 0; for (const c of C) m = Math.max(m, c[2] - Math.hypot(s - c[0], l - c[1])); return m; }; this.touch = 0;
+    for (const p of this.list) {
+      if (p.inside || p.ghost || Math.abs(p.s - D.s) > 3 || Math.abs(p.l - D.l) > 3) continue; const d0 = deep(p.s, p.l); if (d0 <= 0) continue; this.touch = Math.max(this.touch, d0); let s = p.s, l = p.l;
+      for (let i = 0; i < 4 && deep(s, l) > .001; i++) for (const c of C) { const x = s - c[0], y = l - c[1], d = Math.hypot(x, y) || .01, o = c[2] - d; if (o > 0) { s += x / d * o; l = clamp(l + y / d * o, -w, w); } }
+      if (deep(s, l) > .02) { let bd = 9; for (let r = .15; r < 3.2 && bd > 8; r += .15) for (let k = 0; k < 20; k++) { const q = k * Math.PI / 10, a = p.s + Math.cos(q) * r, b = p.l + Math.sin(q) * r; if (Math.abs(b) <= w && deep(a, b) <= 0) { const e = Math.abs(a - s) + Math.abs(b - l); if (e < bd) { bd = e; s = a; l = b; } } } } // shut in against a wall: the nearest free spot, in front, behind or on the other side
+      const ds = s - p.s, dl = l - p.l; p.s = s; p.l = l; if (p.mode === 'leap') { p.from[0] += ds; p.from[1] += dl; p.to[0] += ds; p.to[1] = clamp(p.to[1] + dl, -w, w); } else if (p.cool <= 0) this.flee(p, D, .1);
+    }
     for (const p of this.list) { R.at(p.s, p.l, 0, this.at_); p.x = this.at_.x; p.z = this.at_.z; p.gy = p.inside ? 0 : R.y(p.l); }
   }
   think(p, dt, D) {

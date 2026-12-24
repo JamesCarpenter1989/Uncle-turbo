@@ -45,7 +45,7 @@ Only in the working folder, and lost with it: baked light and other intermediate
 
 `node serve.mjs` (port 8899), then `node lab.mjs` keeps a page open in headless Chrome; `bash lab.sh < script.js` runs a script in it (`L` has helpers) and saves its pictures.
 `t_stuck.js` drives into every pole, cart and car from eight sides, `hits.sh bike,taxi` gives speeds before and after, `t_moving.js` moving traffic, `t_escape.js` reversing out,
-`t_flicker.js` shimmer, `ui4.mjs` touch controls and layout, `v1boot.mjs` that v1.0 still starts, `shots.js` views (define WHICH, GS, GL first, as its callers did). Without a graphics chip a HIGH frame takes seconds.
+`t_people.js` that nobody is ever inside the tuk-tuk, `t_flicker.js` shimmer, `ui4.mjs` touch controls and layout, `v1boot.mjs` that v1.0 still starts, `shots.js` views (define WHICH, GS, GL first, as its callers did). Without a graphics chip a HIGH frame takes seconds.
 
 ## Adding to it
 
@@ -55,6 +55,7 @@ Vehicles, people, collisions and spray all work in road coordinates, so another 
 ## Known weak spots
 
 - Driving straight at some poles or a wall with only the gas held, it can take up to about six seconds to work itself free; reversing always gets out.
+- In a packed crowd against a wall people are moved clear by up to 60 cm in one frame, which shows as a jump.
 - Movement on the pavement is simple: people leap, shake a fist, walk home in a straight line. Their faces do not move, and there are 18 bodies for 160 people.
 - Mirrors in the gold shops show a blurred street (a cube reflection), not the shop. The taxi's bodywork is plain and its driver is one of the cooks.
 - One taxi and one motorbike drive; the rest are parked. No bus exists yet, though the weights allow for one.

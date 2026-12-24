@@ -8,6 +8,8 @@ def dynrec(k,o,g,flip,extra=None):
     d=dict(g=g,lo=lo.tolist(),sc=sc,b=r,i=blk(F2.astype(np.uint32).ravel(),mode='TRIANGLES'),n=len(ix)); d.update(extra or {}); J['dyn'][k]=d; return ix,lo,sc
 for k,o in D['obj'].items():
     if k in('rider','som') or k.startswith('walk'): o=dict(o); o['F']=nolash({**person('somchai' if k=='som' else k),'F':o['F']})
+    if k.startswith('walk'): q_=person(k); o['ao']=np.where((q_['P'][:,2]>q_['P'][:,2].max()-.31)&np.isin(q_['mat'],[i for i,m in enumerate(q_['mats']) if any(t in m for t in('Skin','Eye','Mouth','Teeth'))]),np.maximum(o['ao'],.58),o['ao'])
+    if k=='taxi': g_=np.abs(o['T']-np.array([.030,.036,.044])).max(1)<.002; o=dict(o); o['T']=np.where(g_[:,None],np.array([.20,.22,.25]),o['T']); o['K']=np.where(g_,1.,o['K']); print('taxi glass',g_.sum())
     h=k in('som','rider') or k.startswith('walk'); ix,lo,sc=dynrec(k,o,'h' if h else 'v',not h)
     if k=='som':
         q=person('somchai')

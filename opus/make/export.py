@@ -55,6 +55,13 @@ UVS=dict(w=16,v=16,p=2,h=2,s=2,d=64,g=16,k=16)
 def share(name,o,F,g,extra=None):
     ix,F2=order(F,len(o['P'])); P=yup(o['P'][ix]); lo,hi=P.min(0),P.max(0); sc=float((hi-lo).max()*1.0001); r=vb(o,ix,UVS[g],g=='v',lo,sc); d=dict(g=g,lo=lo.tolist(),sc=sc,b=r,i=blk(F2.astype(np.uint32).ravel(),mode='TRIANGLES'),n=len(ix),r=float(np.linalg.norm(hi-lo))); d.update(extra or {}); J['shared'][name]=d; return ix
 def nolash(q): m=np.array(['lash' in x.lower() or x=='Skin details' for x in q['mats']]); return q['F'][~m[q['mat'][q['F'][:,0]]]] # lashes and the make-up overlay are soft films over the skin: cut hard they turn into black smears
+def faces(q,P,N,I):
+    isf=lambda i:any(t in q['mats'][i] for t in('Skin','Eye','Mouth','Teeth')); f=np.isin(q['mat'],[i for i in range(len(q['mats'])) if isf(i)]); h=f&(q['P'][:,2]>q['P'][:,2].max()-.31); hair=np.isin(q['mat'],[i for i,m in enumerate(q['mats']) if m.startswith('Hair')])
+    if not hair.any() or not h.any(): return I
+    o=(q['P'][:,2]>q['P'][:,2].max()-.75)&~f; A=np.concatenate([np.ones((len(N),1)),N],1); w=o.astype(float); c=None
+    for _ in range(6): # lean towards the lit side of the scatter: creases and folds are not the light we want
+        c=np.linalg.lstsq(A[o]*w[o,None],I[o]*w[o,None],rcond=None)[0]; r=(I-A@c).mean(1); w=np.where(r>0,1.,.35)
+    e=np.maximum(A@c,.02)*.88; yc=np.median(q['P'][q['P'][:,2]>q['P'][:,2].max()-.2,1]); e=e*np.clip((yc+.015-q['P'][:,1])/.03,0,1)[:,None]; J_=I.copy(); J_[h]=np.maximum(I[h],e[h]*np.clip(.62+.38*(q['P'][h,2]-(q['P'][:,2].max()-.31))/.12,.62,1)[:,None]); return J_
 SH={}; lib=pickle.load(open(T+'props.pkl','rb'))
 used={(q['src'][0],q['src'][1]) for k in G for q in G[k] if q['src']}
 for k,n in sorted(used,key=str):
@@ -71,6 +78,12 @@ loose={}
 for g in G:
     if g in('p','v','h'):
         I=smooth_w(IR[g],M[g],M[g]['F'],it=3 if g!='h' else 4) if IR else np.full((len(M[g]['P']),3),.4)
+        if g=='h': # the bake saw hair cards as solid, so faces under a fringe came out black: judge each person's light from the open parts of the body
+            vo=0
+            for q in G[g]:
+                n=q['n']
+                if q['src']: I[vo:vo+n]=faces(person(q['src'][1]),M[g]['P'][vo:vo+n],M[g]['N'][vo:vo+n],I[vo:vo+n])
+                vo+=n
         if g=='v': # car bodies show every blotch: ease their light much further
             vo=fo=0
             for q in G[g]:

@@ -222,7 +222,7 @@ def taxi(g,grp='h',col='#e0308a',lamps=True,sign=True):
     # glass laid just outside: windscreen, back light, four side windows
     def pane(t0,t1,v0,v1,o=.004,nn=14,sl=0): 
         T=np.array([[np.array(ring(t0+(t1-t0)*u,v0+(v1-v0)*w)) for u in np.linspace(0,1,nn)] for w in np.linspace(0,1,7)]); C=np.array([0,-.2,.6]); 
-        N=np.cross(np.gradient(T,axis=1),np.gradient(T,axis=0)); N/=np.linalg.norm(N,axis=2,keepdims=True); T=T-N*o if True else T; g.sheet(T[:,::-1],np.zeros((7,nn,2)),'gloss',(.030,.036,.044),grp,rough=.05,metal=.3)
+        N=np.cross(np.gradient(T,axis=1),np.gradient(T,axis=0)); N/=np.linalg.norm(N,axis=2,keepdims=True); T=T-N*o if True else T; g.sheet(T[:,::-1],np.zeros((7,nn,2)),'gloss',(.20,.22,.25),grp,rough=.05,metal=1)
     d=.105; pane(-d,d,.06,.93); pane(.5-d,.5+d,.10,.93)
     # find ring parameters whose y is where a side window should start and stop
     def tat(y,v,s_): 
@@ -231,7 +231,7 @@ def taxi(g,grp='h',col='#e0308a',lamps=True,sign=True):
         for (a0,a1,b0,b1) in(((.80,-.02,.30,-.02)),(-.10,-1.10,-.10,-.66)):
             T=[]
             for v in np.linspace(.07,.90,7): ya,yb=a0+(b0-a0)*v,a1+(b1-a1)*v; t0,t1=tat(ya,v,s_),tat(yb,v,s_); T.append([ring(t,v) for t in np.linspace(t0,t1,12)])
-            T=np.array(T); N=np.cross(np.gradient(T,axis=1),np.gradient(T,axis=0)); N/=np.linalg.norm(N,axis=2,keepdims=True); N*=np.sign(N[:,:,:1])*s_; T=T+N*.004; g.sheet(T if s_<0 else T[:,::-1],np.zeros((7,12,2)),'gloss',(.030,.036,.044),grp,rough=.05,metal=.3) if True else 0
+            T=np.array(T); N=np.cross(np.gradient(T,axis=1),np.gradient(T,axis=0)); N/=np.linalg.norm(N,axis=2,keepdims=True); N*=np.sign(N[:,:,:1])*s_; T=T+N*.004; g.sheet(T if s_<0 else T[:,::-1],np.zeros((7,12,2)),'gloss',(.20,.22,.25),grp,rough=.05,metal=1) if True else 0
             o=np.concatenate([T[0],T[1:,-1],T[-1][::-1][1:],T[::-1][1:,0]]); g.tube(o,.007,5,g=grp,**BLK)
     if sign: g.push(tr(0,-.22,1.49)); g.rbox(-.30,.30,-.07,.07,0,.17,.03,2,g=grp,tint='#ffe48a',em=.5); [(g.push(rotz(math.pi*b)),g.sign('taxi',-.27,.0,.54,.17,y=-.073,g=grp+'s'),g.pop()) for b in(0,1)]; g.pop()
     g.rbox(-.62,.62,-2.0,2.0,.18,.34,.02,1,g=grp,**BLK)

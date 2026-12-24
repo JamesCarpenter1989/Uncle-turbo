@@ -55,6 +55,7 @@ self.addEventListener('fetch', (e) => {
   const req = e.request;
   if (req.method !== 'GET' || req.headers.has('range')) return;
   const url = new URL(req.url);
+  if (url.pathname.startsWith(new URL('opus/', self.registration.scope).pathname)) return; // the comparison page looks after itself
   if (url.origin === self.location.origin) { if (url.pathname.startsWith(new URL(self.registration.scope).pathname)) e.respondWith(own(req, url)); }
   else if (CDN_HOSTS.includes(url.hostname)) e.respondWith(cdn(req, e));
 });

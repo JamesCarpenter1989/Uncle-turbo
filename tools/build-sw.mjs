@@ -5,7 +5,7 @@
 // always give the same version, and any change gives a new one. The list is every file the game can ask for.
 import fs from 'node:fs'; import path from 'node:path'; import crypto from 'node:crypto'; import { fileURLToPath } from 'node:url';
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const KEEP = /\.(html|js|json|png|jpg|webp|svg|woff2|css)$/, SKIP = /^(tools|node_modules|\.git|\.github)(\/|$)|^sw\.js$|^package(-lock)?\.json$/;
+const KEEP = /\.(html|js|json|png|jpg|webp|svg|woff2|css)$/, SKIP = /^(opus|tools|node_modules|\.git|\.github)(\/|$)|^sw\.js$|^package(-lock)?\.json$/;
 const files = [];
 const walk = (dir) => { for (const n of fs.readdirSync(path.join(ROOT, dir)).sort()) {
   const rel = dir ? dir + '/' + n : n; if (SKIP.test(rel) || n.startsWith('.')) continue;

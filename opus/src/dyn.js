@@ -22,7 +22,7 @@ export function buildDyn(pack, tex, world) {
     const m = new THREE.Mesh(g, new THREE.RawShaderMaterial({ glslVersion: THREE.GLSL3, vertexShader: vs, fragmentShader: fs, defines: def, uniforms: U, ...extra })); m.frustumCulled = false; m.renderOrder = d.g === 'g' ? 7 : 1; m.userData.U = U; scene.add(m); return m;
   }
   const obj = (parts) => { const env = envs(), o = { env, m: {}, M: new M4(), set(M) { this.M.copy(M); for (const k in this.m) this.m[k].userData.U.uM.value.copy(M); }, each(f) { for (const k in this.m) f(this.m[k], this.m[k].userData.U); }, show(v) { this.each((m) => (m.visible = v)); } }; for (const [k, key, opt] of parts) o.m[k] = part(key, env, opt); all.push(o); return o; };
-  const HK = [.25, .27, .40], P = { gain: 1.75, key: HK, shine: 1.95 };
+  const HK = [.25, .27, .40], P = { gain: 1.55, key: HK, shine: 1.6 };
   const hero = obj([['body', 'body', P], ['bar', 'bar', P], ['wf', 'wf', { gain: 1.4, key: [.2, .2, .28], shine: 1.3 }], ['wr', 'wr', { gain: 1.4, key: [.2, .2, .28], shine: 1.3 }], ['wl', 'wr', { gain: 1.4, key: [.2, .2, .28], shine: 1.3 }], ['som', 'som', { layer: 0, tex: tex.somchai, gain: 1.7, key: [.42, .41, .46], tint: [.98, 1.0, 1.04] }], ['sign', 'tuk_sign'], ['glass', 'tuk_glass']]);
   const taxi = obj([['b', 'taxi', { shine: 1.2 }], ['s', 'taxi_sign'], ['g', 'taxi_glass']]), bike = obj([['b', 'bike'], ['s', 'bike_sign']]);
   return { scene, all, hero, taxi, bike, shared, key: keyD };

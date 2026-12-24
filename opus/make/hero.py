@@ -15,12 +15,11 @@ def amulet(g):
     g.prism(arch(.030,.036),-.010,.0,'gloss','#a8741c','h',metal=1,rough=.3); o=arch(.030,.036); g.tube([(x,-.010,z) for x,z in o+[o[0]]],.0034,6,g='h',**G_); g.sphere((0,-.010,-.036),(.0065,.004,.0085),10,7,tint='#6a4a22',g='h',rough=.5); g.sphere((0,-.010,-.055),(.012,.004,.014),10,7,tint='#6a4a22',g='h',rough=.5); g.sphere((0,-.010,-.071),(.021,.005,.0075),10,7,tint='#6a4a22',g='h',rough=.5); g.pop(); g.pop()
 g=Geo(1); V.tuktuk(g); amulet(g); print('turned',orient(['h','bar'],g.G),flush=True); H=dict(body=grp(g,'h'),bar=grp(g,'bar'),wf=grp(g,'wf'),wr=grp(g,'wr'),som=person_o('somchai')); EX=dict(tuk_glass=grp(g,'hg'),tuk_sign=grp(g,'hs'))
 sets['hero']=(H,dict(wf=(0,1.42,.235),wr=(-.63,-.92,.255)))
-g=Geo(1); V.taxi(g); print('turned',orient(['h'],g.G)); sets['taxi']=(dict(taxi=grp(g,'h')),{}); EX['taxi_sign']=grp(g,'hs')
+g=Geo(1); V.taxi(g); print('turned',orient(['h'],g.G)); sets['taxi']=(dict(taxi=grp(g,'h')),{}); EX['taxi_sign']=grp(g,'hs'); EX['taxi_glass']=grp(g,'hg')
 g=Geo(1); V.bike(g); print('turned',orient(['h'],g.G)); r=person_o('rider'); 
 # the rider: turned to face forward, sat on the saddle
 P=r['P']*np.array([-1,-1,1.]); r['N']=r['N']*np.array([-1,-1,1.]); q=np.array(P); hip=q[(q[:,2]<np.median(q[:,2])+.05)&(q[:,2]>np.median(q[:,2])-.25)]; r['P']=P
-sets['bike']=(dict(bike=grp(g,'h'),rider=r),{}); EX['bike_sign']=grp(g,'hs')
-for n in('walk1','walk2','walk3','walk4'): sets[n]=({n:person_o(n)},{})
+sets['bike']=(dict(bike=grp(g,'h')),{}); EX['bike_sign']=grp(g,'hs')
 print('rider bounds',P.min(0),P.max(0),flush=True)
 SEAT=(0,-.33,.80); lo=P[:,2].min(); 
 if 'fit' in sys.argv: sys.exit()

@@ -80,5 +80,5 @@ export class People {
       if (mirror ? !(p.vis && d < 45) : !p.vis) continue; const m = this.kinds[p.who].lod[!mirror && d < 7 * near ? 0 : 1], g = m.geometry; m.userData.row.array[g.instanceCount++] = p.k; }
     for (const k in this.kinds) for (const m of this.kinds[k].lod) { m.visible = m.geometry.instanceCount > 0; if (m.visible) m.userData.row.needsUpdate = true; } if (moved) this.tex.needsUpdate = true;
   }
-  shade() { for (const p of this.list) { if (!p.vis || p.ghost || p.inside) continue; const g = p.gy, h = p.lift + p.y * (p.seat && !p.up ? 0 : 1); this.fx.shadow(p.x, g, p.z, .15 + h * .15, .13 + h * .15, p.yaw, .62 / (1 + h * 2.2)); } }
+  shade() { for (const p of this.list) { if (!p.vis || p.ghost || p.inside) continue; const g = p.gy, h = p.lift + p.y * (p.seat && !p.up ? 0 : 1); this.fx.shadow(p.x, g, p.z, .21 + h * .15, .19 + h * .15, p.yaw, .85 / (1 + h * 2.2)); } }
 }

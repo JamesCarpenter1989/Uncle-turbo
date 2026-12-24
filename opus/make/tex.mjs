@@ -3,8 +3,9 @@ import fs from 'node:fs'; import { createRequire } from 'node:module'; const req
 const sharp = require('sharp'); const { encodeToKTX2 } = await import('/home/claude/scratch/opus/npm/node_modules/ktx2-encoder/dist/node/index.js');
 const T = '/home/claude/scratch/opus/tex/', OUT = '/home/claude/uncle-turbo/opus/data/'; fs.mkdirSync(OUT, { recursive: true });
 const NW = JSON.parse(fs.readFileSync(T + 'world_layers.json')).names.length;
+const NS = fs.readdirSync(T).filter(f => /^sign\d\.png$/.test(f)).length;
 const SETS = { // dir, layers, size of colour, size of normal, quality of colour. The _hd sets are fetched once the street is already on screen
-  world: ['w', NW, 512, 512, 128], world_hd: ['w', NW, 1024, 1024, 200], props: ['p', fs.readdirSync(T + 'p').filter(f => f.endsWith('_a.png')).length, 512, 256, 140], people: ['h', 19, 512, 256, 150], people_hd: ['h', 19, 2048, 1024, 170], somchai: ['h', [30], 1024, 512, 180], somchai_hd: ['h', [30], 2048, 1024], signs: ['s', 2, 2048, 0, 190], signs_hd: ['s', 2, 2048, 0],
+  world: ['w', NW, 512, 512, 128], world_hd: ['w', NW, 1024, 1024, 200], props: ['p', fs.readdirSync(T + 'p').filter(f => f.endsWith('_a.png')).length, 512, 256, 140], people: ['h', 19, 512, 256, 150], people_hd: ['h', 19, 2048, 1024, 170], somchai: ['h', [30], 1024, 512, 180], somchai_hd: ['h', [30], 2048, 1024], signs: ['s', NS, 2048, 0, 190], signs_hd: ['s', NS, 2048, 0],
 };
 const enc = async (buf, opt) => encodeToKTX2(new Uint8Array(buf), { generateMipmap: true, enableDebug: false, imageDecoder: async (b) => { const { data, info } = await sharp(Buffer.from(b)).ensureAlpha().raw().toBuffer({ resolveWithObject: true }); return { data: new Uint8Array(data), width: info.width, height: info.height }; }, ...opt });
 for (const s of process.argv.slice(2)) {

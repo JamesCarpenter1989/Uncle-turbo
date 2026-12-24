@@ -35,6 +35,8 @@ texting, take a picture, look around, laugh, lean on wall, stumble, side dodges,
 Yuji Boku, Dela Gothic One, LXGW WenKai TC, Kanit, Noto Serif CJK (sign lettering): SIL Open Font License 1.1, from
 [google/fonts](https://github.com/google/fonts).
 
+Licence texts of everything below and of ara3d: `LICENSES.txt`.
+
 ## Libraries in `app.js`
 
 | What | Licence |
@@ -52,4 +54,4 @@ esbuild, sharp, NumPy, SciPy, OpenCV and Pillow. None of their code is shipped.
 ## Made for this page
 
 The shophouses, gate, signs, stalls, poles, cables, lanterns, the Neon Tiger, the taxi, the motorbike, Somchai's tattoos
-and amulet chain layout, the gold, herb and goods displays, all light, shaders, sound and driving. The scripts are in `opus/make/`.
+and amulet chain layout, the gold, tray, herb, pharmacy and corner-shop displays (every product name on them is invented), all light, shaders, sound and driving. The scripts are in `opus/make/`.

@@ -260,10 +260,127 @@ def shophouse(g,w,kind,sg,style,nf=None):
     elif kind=='shut': shutters(g,w,h0,sg,R.choice(['#9aa3a0','#6f8f86','#8a6f5a','#5f7f96','#a5a093']))
     else: openshop(g,w,h0,sg,kind)
     g.box(0,w,-.22,.1,h0-.12,h0+.06,'concrete',tint,'w',skip='b') if style!='classic' else g.box(-.04,w+.04,-.26,.1,h0-.12,h0+.06,'plaster','#efe6cf','w',skip='b')
-    top=uppers(g,w,h0+.06,nf,fh,style,tint,ly); rooftop(g,w,top,style,tint,ly)
+    top=uppers(g,w,h0+.06,nf,fh,style,tint,ly); (tubes(g,w,h0,top,R.choice(TUBE)) if R.random()<.42 else None); rooftop(g,w,top,style,tint,ly)
     drain(g,.1,4.7,top); 
     if R.random()<.6: g.inst('pbox',tr(w-.1,-.16,2.1)@scl(.6)) ; g.tube([(w-.1,-.05,2.4),(w-.1,-.05,4.4)],.018,5,tint='#777')
     return top
+
+# ------------------------------------------------------------------ 2.0: shops you can look into
+WHITE='#fff4e6'
+def room(g,x0,x1,dep,h,wall,lc,power,em=15,rows=3,floor='floor',ftint=(1,1,1)):
+    """a lit room: tiled floor, painted walls, rows of tubes; the light is close to white, so what is on show keeps its own colour"""
+    y0=.3; g.quad((x0,y0,.16),(x1,y0,.16),(x1,dep,.16),(x0,dep,.16),floor,ftint,rough=.25); g.quad((x0,dep,h),(x1,dep,h),(x1,y0,h),(x0,y0,h),'plaster','#f3f0ea')
+    g.quad((x0,y0,.16),(x0,dep,.16),(x0,dep,h),(x0,y0,h),'plaster',wall); g.quad((x1,dep,.16),(x1,y0,.16),(x1,y0,h),(x1,dep,h),'plaster',wall); g.quad((x0,dep,.16),(x1,dep,.16),(x1,dep,h),(x0,dep,h),'plaster',wall)
+    for i in range(rows):
+        y=y0+.35+(dep-y0-.7)*i/max(1,rows-1)
+        for s in(.27,.73): x=x0+(x1-x0)*s; fluor(g,x-.6,x+.6,y,h-.005,lc,em)
+        g.light('AREA',((x0+x1)/2,y,h-.08),power,lc,(x1-x0)*.75,.22)
+def mirror(g,a,b,z0,z1,nudge):
+    """a mirror in a gilt frame on a side wall; a, b = its lower corners seen from inside the room"""
+    a=np.array(a,float); b=np.array(b,float); g.quad((*a,z0),(*b,z0),(*b,z1),(*a,z1),'gloss','#eef4f6','v',metal=1,rough=.03,rnd=False)
+    for p,q in(((*a,z0),(*b,z0)),((*b,z0),(*b,z1)),((*b,z1),(*a,z1)),((*a,z1),(*a,z0))): g.tube([p,q],.028,6,tint='#e8b24a',metal=1,rough=.22)
+def counter(g,x0,x1,y0,y1,base,layer='ornament',lc='#fffaf0'):
+    """a glass counter: a lacquered base, a lit glass case with sloping trays of gold in it, brass edges"""
+    zb,zt=.80,1.14; g.box(x0,x1,y0,y1,.16,zb-.02,layer,base,'w',skip='u',metal=.2,rough=.35)
+    for z in(.20,zb-.06): g.box(x0-.006,x1+.006,y0-.008,y1+.008,z,z+.03,'brushed','#e8b24a','v',skip='u',metal=1,rough=.3)
+    g.box(x0+.01,x1-.01,y0+.01,y1-.01,zb-.02,zb,'flat','#f2efe6','v',skip='u')
+    n=max(1,round((x1-x0)/1.0)); d=(y1-y0)/.5
+    g.quad((x0+.03,y0+.05,zb+.015),(x1-.03,y0+.05,zb+.015),(x1-.03,y1-.05,zb+.13),(x0+.03,y1-.05,zb+.13),'p_tray','#ffffff','v',uv=(0,0,(x1-x0)/1.3,(y1-y0)/1.3),em=.34,rough=.35,metal=.45)
+    g.quad((x0+.03,y0+.03,zb+.17),(x1-.03,y0+.03,zb+.17),(x1-.03,y0+.17,zb+.17),(x0+.03,y0+.17,zb+.17),'p_tray','#ffffff','v',uv=(.25,.25,.25+(x1-x0)/1.3,.25+.14/1.3),em=.34,rough=.35,metal=.45)
+    for (p,q) in(((x0,y0),(x1,y0)),((x1,y0),(x1,y1)),((x0,y1),(x0,y0))): g.quad((*p,zb),(*q,zb),(*q,zt),(*p,zt),'flat',(.02,.02,.02),'g')
+    g.quad((x0,y0,zt),(x1,y0,zt),(x1,y1,zt),(x0,y1,zt),'flat',(.02,.02,.02),'g')
+    for (p,q) in(((x0,y0),(x1,y0)),((x1,y0),(x1,y1)),((x1,y1),(x0,y1)),((x0,y1),(x0,y0))): g.tube([(*p,zt),(*q,zt)],.011,6,tint='#f0c060',metal=1,rough=.2)
+    for x in(x0,x1):
+        for y in(y0,y1): g.tube([(x,y,zb),(x,y,zt)],.009,5,tint='#f0c060',metal=1,rough=.2)
+    fluor(g,x0+.06,x1-.06,y0+.035,zt-.012,lc,11); g.light('AREA',((x0+x1)/2,y0+.12,zt-.05),9*(x1-x0),lc,(x1-x0)*.9,.06,(0,.35,-1))
+def goldshop(g,w,h,sg):
+    R=g.R; x0,x1=.2,w-.2; top=3.02; dep=4.3; v=R.randrange(3); base=['#b30d12','#8c0a10','#c01a14'][v]; wall=['#b8141a','#efe4cf','#a81016'][v]; room(g,x0,x1,dep,top,wall,WHITE,33,rows=3)
+    # the wall of chains at the back, under its own strip of light, with the character for gold in the middle
+    zb,zt=1.0,2.74; g.box(x0,x1,dep-.34,dep-.02,.16,.98,'ornament',base,'w',skip='bu',metal=.2,rough=.4); g.box(x0,x1,dep-.37,dep-.02,.98,1.01,'marble',(1,1,1),'v',rough=.2)
+    g.quad((x0,dep-.05,zb),(x1,dep-.05,zb),(x1,dep-.05,zt),(x0,dep-.05,zt),'p_gold','#ffffff',uv=(0,.07,(x1-x0)/1.72,.995),em=.24,rough=.4,metal=.35)
+    for i in range(4): x=x0+(x1-x0)*i/3; g.box(x-.045,x+.045,dep-.13,dep-.04,.98,2.95,'ornament','#ffd9a0','w',skip='tub',metal=.6)
+    g.box(x0,x1,dep-.22,dep-.04,2.74,2.98,'ornament',(1,1,1),'w',skip='lrb',metal=.6); fluor(g,x0+.1,x1-.1,dep-.24,2.76,'#fffaf0',12); g.light('AREA',((x0+x1)/2,dep-.42,2.70),20,'#fff8ec',(x1-x0)*.9,.08,(0,.75,-1))
+    q=.92; g.push(tr(w/2-q/2,dep-.15,1.62)); g.sign('m_gold',0,0,q,q); g.box(-.03,q+.03,.004,.06,-.03,q+.03,'brushed','#e8b24a','v',skip='f',metal=1,rough=.3); g.pop()
+    # side walls: chains at the back, a mirror nearer the street
+    for s in(0,1):
+        X=(x0+.03) if s==0 else (x1-.03); A,B=(X,2.35),(X,dep-.36); P=((*A,zb),(*B,zb),(*B,zt),(*A,zt)) if s==0 else ((*B,zb),(*A,zb),(*A,zt),(*B,zt)); g.quad(*P,'p_gold','#ffffff',uv=(.3,.07,.3+(B[1]-A[1])/1.72,.995),em=.24,rough=.4,metal=.35)
+        a,b=((X,.75),(X,2.15)) if s==0 else ((X,2.15),(X,.75)); mirror(g,a,b,1.05,2.62,0); g.box(*( (x0,x0+.10) if s==0 else (x1-.10,x1)),.5,dep-.36,.16,1.0,'ornament',base,'w',skip='bu',metal=.2,rough=.4)
+    # the counters: one long one, or two with a way through
+    yc=1.55; 
+    if v==1: counter(g,x0+.22,w/2-.36,yc,yc+.56,base); counter(g,w/2+.36,x1-.22,yc,yc+.56,base)
+    else: counter(g,x0+.62 if v==0 else x0+.22,x1-.22 if v==0 else x1-.62,yc,yc+.56,base)
+    for i in range(3 if v!=1 else 2): x=w*[.28,.52,.74][i] if v!=1 else w*[.25,.75][i]; g.push(tr(x,yc-.42,.16)); stool(g,'#c21a1a'); g.pop()
+    if v!=1: g.inst('till',tr(w*.66,yc+.30,1.15)@rotz(3.3)@scl(.55))
+    # the front: open, with a narrow lit case each side
+    cw=.62 if v!=2 else .46
+    for a,b in((x0,x0+cw),(x1-cw,x1)):
+        g.box(a,b,.02,.42,.16,.66,'granite',(1.6,.35,.32),'w',skip='u',rough=.25); g.quad((a+.03,.40,.68),(b-.03,.40,.68),(b-.03,.40,2.66),(a+.03,.40,2.66),'p_gold','#ffffff',uv=(R.random(),.07,R.random()*0+R.random()+cw/1.72,.995),em=.26,rough=.4,metal=.35); glassfront(g,a,b,.66,2.72,.06,1,'#e8bc62',1)
+        g.quad((a+.02,.40,.66),(a+.02,.06,.66),(a+.02,.06,2.72),(a+.02,.40,2.72),'flat','#8a0c10','v'); g.quad((b-.02,.06,.66),(b-.02,.40,.66),(b-.02,.40,2.72),(b-.02,.06,2.72),'flat','#8a0c10','v'); fluor(g,a+.06,b-.06,.13,2.70,'#fffaf0',11); g.light('AREA',((a+b)/2,.17,2.64),13,'#fff6e6',cw*.8,.08)
+    g.box(x0,x1,-.02,.5,2.75,3.02,'ornament',(1,1,1),'w',skip='b',metal=.6); fluor(g,x0+.3,x1-.3,.52,2.80,WHITE,10)
+    for x in(x0+cw+.16,x1-cw-.16): g.push(tr(x,-.12,.16)); lionpost(g); g.pop()
+    fascia(g,w,3.02,sg,1.35)
+    for x in((.55,w-.55) if v!=1 else (w/2,)): import_lantern(g,(x,-.62,2.52)); g.tube([(x,-.62,2.68),(x,-.62,2.97)],.006,4,tint='#2a1512')
+    g.push(tr(x1-cw+.04,-.05,1.05)); g.sign('m_buy',0,0,.50,.84,y=-.03); g.box(-.01,.51,-.029,.0,-.01,.85,'flat','#caa050','v',skip='f'); g.pop()
+def openshop(g,w,h,sg,kind):
+    x0,x1=.2,w-.2; R=g.R; top=3.0; sg=sg or 'f_cloth'; k={'f_pharm':'pharm','f_mart':'mart','f_bakery':'bread','f_fruit':'fruit','f_coffee':'coffee','f_amulet':'amulet','f_dimsum':'food','f_massage':'massage'}.get(sg,kind if kind!='goods' else 'mart')
+    pn,wl,lc,pw=dict(herb=('p_herb','#cdbb98','#ffe6c0',50),tea=('p_herb','#5a3a22','#ffdca8',44),mart=('p_mart','#e9eef0','#f4f8ff',62),pharm=('p_pharm','#f1f7f5','#f4faff',66),food=(None,'#e8efe9','#f6fbff',50),bread=(None,'#f6dfc8','#fff0d8',54),fruit=(None,'#dfead2','#fff6e6',54),coffee=(None,'#7a4a2c','#ffd9a0',40),amulet=(None,'#4a2438','#ffe9c8',44),massage=(None,'#3a2358','#ffc4ee',34))[k]
+    dep=4.2; room(g,x0,x1,dep,top,wl,lc,pw,rows=2,floor='floor' if k not in('coffee','amulet','massage') else 'wood')
+    def shelfwall(p,e,z0=.5,z1=2.8,tile=2.):
+        H=(z1-z0)/tile; g.quad((x0,dep-.03,z0),(x1,dep-.03,z0),(x1,dep-.03,z1),(x0,dep-.03,z1),p,uv=(0,0,(x1-x0)/tile,H),em=e); g.quad((x0+.03,.5,z0),(x0+.03,dep,z0),(x0+.03,dep,z1),(x0+.03,.5,z1),p,uv=(.1,.25,.1+(dep-.5)/tile,.25+H),em=e); g.quad((x1-.03,dep,z0),(x1-.03,.5,z0),(x1-.03,.5,z1),(x1-.03,dep,z1),p,uv=(.3,.5,.3+(dep-.5)/tile,.5+H),em=e)
+    def desk(a,b,y0,y1,layer,tint,top_='marble',z=1.02): g.box(a,b,y0,y1,.16,z,layer,tint,'w',skip='u',rough=.4); g.box(a-.04,b+.04,y0-.04,y1+.04,z,z+.04,top_,(1,1,1),'v',rough=.2)
+    if k=='food':
+        for A,B in(((x0+.01,.35),(x0+.01,dep)),((x0,dep-.01),(x1,dep-.01)),((x1-.01,dep),(x1-.01,.35))): g.quad((*A,.16),(*B,.16),(*B,1.7),(*A,1.7),'tile_long',R.choice(['#e6eee9','#cfe4dc','#f0dfc8']),rough=.3)
+        for y in(1.4,2.9):
+            for x in(1.1,w-1.1): table(g,x,y,.16,food=True)
+        g.box(x1-.95,x1-.2,dep-.75,dep-.1,.16,2.1,'gloss','#d8dde0','v',skip='bu'); g.quad((x1-.90,dep-.755,.40),(x1-.25,dep-.755,.40),(x1-.25,dep-.755,1.75),(x1-.90,dep-.755,1.75),'p_mart',uv=(.02,.0,.34,.70),em=.6); g.box(x1-.92,x1-.23,dep-.765,dep-.755,1.80,2.05,'gloss',R.choice(['#c8201c','#1f6fd0']),'v',em=.8)
+        g.box(x0+.2,x0+2.0,dep-.9,dep-.4,.16,1.0,'brushed','#d4d8da','v',metal=.9,rough=.8); [g.inst(q,tr(x0+.5+.45*i,dep-.65,1.0)) for i,q in enumerate(('pot','epot','pot'))]
+        for i in range(3): g.push(tr(1.0+i*1.1,dep-.05,2.0)); g.box(-.42,.42,-.02,0,0,.55,'flat',R.choice(['#e8d04a','#d8452e','#f1ede0']),'v',em=.35); [g.box(-.34,.34,-.024,-.02,.08+.09*j,.12+.09*j,'flat','#5a1a10','v') for j in range(4)]; g.pop()
+    elif k in('herb','tea'):
+        shelfwall(pn,.28); desk(x0+.7,x1-.3,2.7,3.2,'wood',(1,1,1)); [g.inst(R.choice(['vase','teapot','bvase']),tr(x0+1+i*1.1,2.92,1.06)@rotz(R.random()*6)@scl(.7)) for i in range(3)]; [crate_goods(g,x0+.55+i*1.35,.85,.16,kind) for i in range(3)]
+    elif k=='pharm':
+        shelfwall(pn,.34); desk(x0+.5,x1-.9,2.2,2.7,'flat','#eef2f0'); g.quad((x0+.55,2.19,.30),(x1-.95,2.19,.30),(x1-.95,2.19,.95),(x0+.55,2.19,.95),pn,uv=(.1,.1,1.5,.42),em=.4); g.quad((x0+.52,2.17,.28),(x1-.92,2.17,.28),(x1-.92,2.17,.98),(x0+.52,2.17,.98),'flat',(.02,.02,.02),'g')
+        g.push(tr(w/2,dep-.10,2.25)); [g.box(-a,a,-.05,0,-b,b,'flat','#18a858','v',em=2.2) for a,b in((.09,.27),(.27,.09))]; g.pop(); g.inst('till',tr(x0+.9,2.45,1.06)@rotz(.2)@scl(.55)); g.inst('chair',tr(x1-.55,1.1,.16)@rotz(1.4))
+    elif k=='mart':
+        shelfwall(pn,.32)
+        for x in(1.45,w-1.45): # two gondolas down the middle, a counter by the door
+            g.box(x-.24,x+.24,1.4,3.5,.16,1.45,'flat','#c9cdd0','v',skip='u'); 
+            for s in(-1,1): X=x+s*.245; P=((X,3.5,.2),(X,1.4,.2),(X,1.4,1.42),(X,3.5,1.42)) if s<0 else ((X,1.4,.2),(X,3.5,.2),(X,3.5,1.42),(X,1.4,1.42)); g.quad(*P,pn,uv=(0,.0,1.05,.61),em=.32)
+            g.quad((x-.24,1.395,.2),(x+.24,1.395,.2),(x+.24,1.395,1.42),(x-.24,1.395,1.42),pn,uv=(.2,.2,.44,.81),em=.32)
+    elif k=='bread':
+        desk(x0+.3,x1-.3,1.5,2.1,'wood','#e8c8a0'); 
+        for lv in range(3): # sloping shelves of loaves and buns
+            y=3.2+.25*lv; z=1.0+.45*lv; g.box(x0+.15,x1-.15,y,y+.42,z-.03,z,'wood',(1,1,1),'v'); 
+            for i in range(17): g.sphere((x0+.32+i*(x1-x0-.6)/16,y+.12+.15*(i%2),z+.045),(.095,.075,.055),8,5,tint=R.choice(['#c98436','#dda050','#a85f22','#e8bd78']),rough=.45)
+        for i in range(12): g.sphere((x0+.5+i*(x1-x0-1.)/11,1.68,1.10),(.10,.10,.06),8,5,tint=R.choice(['#d99440','#f0d090','#b8682a','#f3b8c8']),rough=.4)
+    elif k=='fruit':
+        c=['#e8a21c','#d8301c','#58a828','#f0d030','#e8741c','#7a2048']
+        for lv in range(4):
+            y=.75+.42*lv; z=.62+.24*lv; g.box(x0+.15,x1-.15,y,y+.42,.16,z,'wood',(1,1,1),'v',skip='ub')
+            for i in range(7):
+                t=R.choice(c); a=x0+.22+i*(x1-x0-.5)/6.6
+                for j in range(9): g.sphere((a+.09*(j%3)+.02*R.random(),y+.08+.11*(j//3),z+.045+.035*(j==4)),.052,7,5,tint=t,rough=.35)
+        desk(x0+1.0,x1-1.0,2.9,3.4,'flat','#e8efe0'); g.quad((x0,dep-.03,1.4),(x1,dep-.03,1.4),(x1,dep-.03,2.8),(x0,dep-.03,2.8),'p_mart',uv=(0,0,2.1,.7),em=.3)
+    elif k=='coffee':
+        shelfwall('p_herb',.22,1.5,2.7); desk(x0+.4,x1-.4,2.5,3.1,'panel',(1,1,1)); [g.inst(q,tr(x0+.9+.6*i,2.8,1.06)@scl(1.1)) for i,q in enumerate(('bvase','pot','bvase','epot','teapot'))]
+        for x in(1.1,w-1.1): table(g,x,1.35,.16,food=False); [(g.push(tr(x+.6*math.cos(a),1.35+.6*math.sin(a),.16)),stool(g,'#8a5a2a'),g.pop()) for a in(0,1.57,3.14)]
+        for x in(1.0,w/2,w-1.0): g.push(tr(x,1.7,2.35)); g.lathe([(.20,0),(.12,.12),(.02,.16)],14,tint='#1a1a1a',rough=.4); g.lathe([(.18,.01),(.001,.03)],12,tint='#ffd9a0',em=9); g.pop(); g.tube([(x,1.7,2.5),(x,1.7,3.0)],.006,4,tint='#111')
+    elif k=='amulet':
+        counter(g,x0+.3,x1-.3,1.5,2.05,'#5a2a3a','panel'); 
+        for i in range(5): # framed cases of little tablets on the wall
+            a=x0+.25+i*(x1-x0-.4)/5; g.box(a,a+.68,dep-.09,dep-.03,1.2,2.6,'brushed','#d8a040','v',skip='b',metal=.9,rough=.35); g.quad((a+.04,dep-.095,1.24),(a+.64,dep-.095,1.24),(a+.64,dep-.095,2.56),(a+.04,dep-.095,2.56),'p_tray',uv=(.5*(i%2),.0,.5*(i%2)+.5,1.0),em=.28,rough=.4)
+    elif k=='massage':
+        for i in range(3): # reclining chairs, a glow along the wall
+            x=x0+.75+i*1.25; g.rbox(x-.34,x+.34,1.5,2.5,.45,.62,.05,2,'vinyl','#7a2a6a'); g.push(tr(x,2.45,.60)@rotx(-.45)); g.rbox(-.34,.34,0,.16,0,.85,.05,2,'vinyl','#7a2a6a'); g.pop(); g.rbox(x-.28,x+.28,.85,1.35,.35,.48,.04,2,'vinyl','#8a3a78')
+        g.tube([(x0+.1,dep-.06,2.5),(x1-.1,dep-.06,2.5)],.02,6,tint='#ff5fd8',em=8); g.tube([(x0+.1,dep-.06,.9),(x1-.1,dep-.06,.9)],.02,6,tint='#6a8bff',em=8); g.light('AREA',(w/2,dep-.2,2.4),22,'#ff7ae0',w*.8,.1,(0,.3,-1)); g.quad((x0+.6,dep-.03,1.05),(x1-.6,dep-.03,1.05),(x1-.6,dep-.03,2.35),(x0+.6,dep-.03,2.35),'canvas','#c88ad8')
+    g.box(x0,x1,-.02,.3,2.78,3.02,'corrug','#8b9491','w',skip='b')
+    for x in(x0-.02,x1-.04): g.box(x,x+.06,.02,.12,.16,2.8,'flat','#747a78','v',skip='tu')
+    fascia(g,w,3.05,sg,1.2)
+TUBE=['#ff2fa8','#28d8ff','#8a4bff','#ff3a4a','#2affb0','#ffb030']
+def tubes(g,w,h0,top,c):
+    """neon run along the ledge and up both edges of a front, and the light it throws on the wall"""
+    c2=TUBE[(TUBE.index(c)+2)%len(TUBE)]; y=-.30; g.tube([(.08,y,h0+.10),(w-.08,y,h0+.10)],.018,6,tint=c,em=7); g.tube([(.08,y,h0+.17),(w-.08,y,h0+.17)],.012,6,tint=c2,em=6)
+    for x in(.05,w-.05): g.tube([(x,-.28,h0+.2),(x,-.28,top-.1)],.016,6,tint=c,em=7)
+    g.light('AREA',(w/2,-.50,h0+.30),95,c,w*.85,.10,(0,.75,1)); g.light('AREA',(w/2,-.55,top-.2),50,c2,w*.85,.10,(0,.8,-1))
 
 # ---- shared parts
 _stool,_table,_lion,_pot,_tank,_crate=stool,table,lionpost,potplant,tank,crate_goods

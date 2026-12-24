@@ -8,10 +8,10 @@ g=place.everything(); rects,npg,fill=place.pack(g.charts,PS,scale=.86); say('pag
 M={k:g.merged(k) for k in g.G}
 # lightmap uv
 w=M['w']; R=np.array([r[:5] for r in rects],float); rot=np.array([r[5] for r in rects]); c=w['ch']; q=R[c]; uv=w['cuv'].copy(); ro=rot[c]; uv[ro]=uv[ro][:,::-1]; px=q[:,1]+.5+uv[:,0]*(q[:,3]-1); py=q[:,2]+.5+uv[:,1]*(q[:,4]-1); w['lm']=np.stack([px/PS,py/PS],1); w['pg']=q[:,0].astype(int)
-if not os.path.exists(T+'scene.pkl') or 'fresh' in sys.argv: pickle.dump(dict(M={k:{a:b for a,b in v.items() if a not in('cuv',)} for k,v in M.items()},G={k:[dict(n=len(q['P']),f=len(q['F']),src=q['src'],c=q['P'].mean(0),d=float(np.linalg.norm(np.ptp(q['P'],axis=0)))) for q in v] for k,v in g.G.items()},parts={k:v['m'] for k,v in g.parts.items()},park=place.PARK),open(T+'scene.pkl','wb')); say('scene saved')
+if not os.path.exists(T+'scene.pkl') or 'fresh' in sys.argv: pickle.dump(dict(M={k:{a:b for a,b in v.items() if a not in('cuv',)} for k,v in M.items()},G={k:[dict(n=len(q['P']),f=len(q['F']),src=q['src'],c=q['P'].mean(0),d=float(np.linalg.norm(np.ptp(q['P'],axis=0)))) for q in v] for k,v in g.G.items()},parts={k:v['m'] for k,v in g.parts.items()},park=place.PARK,cast=place.CAST),open(T+'scene.pkl','wb')); say('scene saved')
 if 'geo' in sys.argv: sys.exit()
 reset(); sc=setup(SL); sc.cycles.use_denoising=False; sc.cycles.use_adaptive_sampling=False; sc.cycles.max_bounces=4; sc.cycles.diffuse_bounces=3; sc.cycles.sample_clamp_indirect=4; sc.cycles.sample_clamp_direct=0; sc.cycles.caustics_reflective=False; sc.cycles.caustics_refractive=False
-world((.017,.0145,.030),1)
+world((.030,.0140,.048),1)
 from layers import L
 def albedo(o,kind):
     a=np.zeros((len(o['P']),3))
@@ -26,7 +26,7 @@ def obj(name,P,N,F,alb,emi,uv=None,uv0=None):
     for n,v in(('alb',alb),('emi',emi)): a=me.color_attributes.new(n,'FLOAT_COLOR','POINT'); a.data.foreach_set('color',np.concatenate([v,np.ones((len(P),1))],1).astype(np.float32).ravel())
     me.update(); me.normals_split_custom_set_from_vertices(N.astype(np.float32)); o=bpy.data.objects.new(name,me); bpy.context.collection.objects.link(o); return o
 OB={}
-for k,kind in(('w','w'),('v','w'),('p','p'),('h','h'),('d','w')):
+for k,kind in(('w','w'),('v','w'),('p','p'),('d','w')):
     o=M[k]; a=albedo(o,kind); e=a*np.clip(o['E'],0,.9)[:,None]; m=simple(k)
     if k=='w':
         for pg in range(npg):
@@ -34,7 +34,7 @@ for k,kind in(('w','w'),('v','w'),('p','p'),('h','h'),('d','w')):
     else: b=obj(k,o['P'],o['N'],o['F'],a,e); b.data.materials.append(m); OB[k]=b
 M['s']['E']=M['s']['E']*3.0; S_=mesh('s',M['s'],True,'s')
 # probes: a tiny face for each of six directions, on a grid along the road
-lats=[-9.0,-6.2,-3.2,0,3.2,6.2,9.0]; ss=np.arange(-48,150,3.); zs=[.55,1.9]; PP=[];PN=[];PF=[]
+lats=[-13.0,-11.0,-9.0,-6.2,-3.2,0,3.2,6.2,9.0,11.0,13.0]; ss=np.arange(-48,150,3.); zs=[.55,1.9]; PP=[];PN=[];PF=[]
 D=np.array([[1,0,0],[-1,0,0],[0,1,0],[0,-1,0],[0,0,1],[0,0,-1]],float)
 for z in zs:
     for l in lats:
@@ -50,7 +50,7 @@ bk.target='VERTEX_COLORS'; sc.cycles.samples=SV
 TAG=f'{SL}_{SV}'
 fin=lambda n: os.path.exists(T+f'done_{TAG}_{n}')
 def mark(n): open(T+f'done_{TAG}_{n}','w').close()
-for k in('pr','d','p','v','h'):
+for k in('pr','d','p','v'):
     if fin(k): say('kept',k); continue
     o=OB[k]; a=o.data.color_attributes.new('irr','FLOAT_COLOR','POINT'); o.data.color_attributes.active_color=a; sel(o); sc.cycles.samples=SV*4 if k=='pr' else SV; bpy.ops.object.bake(type='DIFFUSE'); a=o.data.color_attributes['irr']; v=np.zeros(len(o.data.vertices)*4,np.float32); a.data.foreach_get('color',v); np.save(T+f'irr_{k}.npy',v.reshape(-1,4)[:,:3]); mark(k); say(k,'baked',v.reshape(-1,4)[:,:3].mean(0),np.quantile(v.reshape(-1,4)[:,:3],[.5,.9,.99]))
 np.save(T+'probe_meta.npy',np.array([len(ss),ss[0],3.,len(lats),len(zs)]))

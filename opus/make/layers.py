@@ -10,7 +10,8 @@ L=[('asphalt','asphalt_04',3.0,'asphalt',1),('paver','concrete_pavers_02',2.4,'g
 ('granite','granite_tile',1.5,'keep',.55),('marble','marble_01',1.8,'keep',.5),('canvas','rough_linen',.5,'tint',1),('roof','clay_roof_tiles_02',1.5,'tint',.6),
 ('vinyl','fabric_leather_02',.6,'tint',.9),('sky1','Facade018B',18.,'emit',1),('sky2','Facade025B',22.,'emit',1),('sky3','Facade017',20.,'emit',1),('floor','interior_tiles',1.8,'keep',.5),
 ('denim','denim_fabric',.4,'tint',1),('jersey','cotton_jersey',.25,'tint',1),
-('p_gold',None,2.0,'panel',.4),('p_herb',None,2.0,'panel',.6),('p_goods',None,2.0,'panel',.6),('window',None,2.0,'window',.3),('ornament',None,1.0,'orn',.6),('flat',None,1.0,'flat',1),('brushed',None,1.0,'brushed',1),('gloss',None,1.0,'gloss',1)]
+('p_gold',None,2.0,'panel',.4),('p_herb',None,2.0,'panel',.6),('p_goods',None,2.0,'panel',.6),('window',None,2.0,'window',.3),('ornament',None,1.0,'orn',.6),('flat',None,1.0,'flat',1),('brushed',None,1.0,'brushed',1),('gloss',None,1.0,'gloss',1),
+('p_tray',None,2.0,'panel',.4),('p_pharm',None,2.0,'panel',.5),('p_mart',None,2.0,'panel',.5)]
 IDX={l[0]:i for i,l in enumerate(L)}; SIZE={l[0]:l[2] for l in L}
 def src(n,k):
     c=glob.glob(f'{D}ph/*/{n}/1k/*{k}_1k.jpg')+glob.glob(f'{D}acg/*/{n}/1K-JPG/*_{k}.jpg'); return Image.open(c[0]) if c else None

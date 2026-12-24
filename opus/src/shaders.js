@@ -97,6 +97,11 @@ void main(){
 #else
   rough = clamp(rough, .03, 1.);
 #endif
+  float glow = vM.z;
+#ifndef CUT
+  if (vL == 27. || vL == 35.) { /* gold on velvet (the chain walls and the trays): polished metal where the picture is gold, deep cloth where it is not */
+    float gd = smoothstep(.03, .16, a.g - a.b*1.1)*smoothstep(.34, .50, a.g/max(a.r, .01)); float pale = smoothstep(.45, .8, a.b); alb = mix(a.rgb*vec3(.60, .42, .42), a.rgb*vec3(1.55, 1.22, .62), gd); alb = mix(alb, a.rgb, pale); metal = gd*.45; rough = mix(.85, .20, gd); glow *= mix(.55, 2.1, gd); }
+#endif
   rough = aaRough(rough, vN);
   float ao = 1.;
 #ifdef LM
@@ -105,7 +110,7 @@ void main(){
   if (N.y > .5) ao = blobs(vP); 
 #endif
   irr = irr*ao + tukLight(vP, N) + under(vP)*max(N.y, 0.);
-  vec3 c = alb*(1. - metal)*irr + alb*vM.z*uExtra;
+  vec3 c = alb*(1. - metal)*irr + alb*glow*uExtra;
 #ifndef NOSPEC
   float nv = max(dot(N, V), .02); vec3 F0 = mix(vec3(.04), alb, metal); vec3 R = reflect(-V, N); float occ = clamp(dot(irr, vec3(.4))*3. + .22, 0., 1.); vec3 E = env(vP, R, rough, lodOf(R))*occ; E = mix(E, irr*.8, metal*smoothstep(.10, .55, rough)*.6); /* rough metal shows the light that falls on it */
   c += E*brdf(F0, rough, nv);
@@ -236,7 +241,7 @@ void main(){ vec4 a = texture(tA, vec3(vUv, vL));
 export const DSIGN_VS = VC + `in vec4 aN; in vec4 aU; in float aL; uniform float uUvs; uniform mat4 uM; out vec2 vUv; out vec3 vP, vN; out float vE; flat out float vL; void main(){ vP = (uM*vec4(position, 1.)).xyz; vN = mat3(uM)*aN.xyz; vUv = aU.xy*uUvs; float e = aN.w; vE = e*e*32.; vL = aL; gl_Position = projectionMatrix*viewMatrix*vec4(vP, 1.); }`;
 // ---- the night: city glow on low cloud
 export const SKY_VS = VC + `out vec3 vD; void main(){ vD = position; vec4 p = projectionMatrix*mat4(mat3(viewMatrix))*vec4(position*100., 1.); gl_Position = p.xyww; }`;
-export const SKY_FS = COMMON + `in vec3 vD; uniform sampler2D uNoise; uniform float uTime; uniform vec3 uFogC, uFogC2; layout(location=0) out vec4 o; void main(){ vec3 d = normalize(vD); float h = max(d.y, 0.); vec2 q = d.xz/(h + .22); float c = texture(uNoise, q*.045 + uTime*.0004).r*.6 + texture(uNoise, q*.13 - uTime*.0003).g*.3 + texture(uNoise, q*.41).b*.1; c = smoothstep(.36, .74, c); vec3 lo = uFogC, hi = vec3(.0095, .0045, .030); float az = .5 + .5*dot(normalize(d.xz + 1e-4), normalize(vec2(-.25, -1.))); vec3 s = mix(vec3(.062, .012, .088), hi, pow(clamp(h*1.55, 0., 1.), .62)); s += vec3(.20, .030, .125)*exp(-h*9.)*(.35 + .65*az*az); s = mix(lo, s, smoothstep(-.05, .10, d.y)); s += c*mix(vec3(.105, .026, .088), vec3(.020, .009, .040), clamp(h*1.5, 0., 1.))*smoothstep(-.02, .2, d.y); o = vec4(s, 1.); }`;
+export const SKY_FS = COMMON + `in vec3 vD; uniform sampler2D uNoise; uniform float uTime; uniform vec3 uFogC, uFogC2; layout(location=0) out vec4 o; void main(){ vec3 d = normalize(vD); float h = max(d.y, 0.); vec2 q = d.xz/(h + .22); float c = texture(uNoise, q*.045 + uTime*.0004).r*.6 + texture(uNoise, q*.13 - uTime*.0003).g*.3 + texture(uNoise, q*.41).b*.1; c = smoothstep(.36, .74, c); vec3 lo = uFogC, hi = vec3(.0095, .0045, .030); float az = .5 + .5*dot(normalize(d.xz + 1e-4), normalize(vec2(-.25, -1.))); vec3 s = mix(vec3(.062, .012, .088), hi, pow(clamp(h*1.55, 0., 1.), .62)); s += vec3(.20, .030, .125)*exp(-h*9.)*(.35 + .65*az*az); s = mix(lo, s, smoothstep(-.05, .10, d.y)); s += c*mix(vec3(.105, .026, .088), vec3(.020, .009, .040), clamp(h*1.5, 0., 1.))*smoothstep(-.02, .2, d.y); s = mix(vec3(.016, .011, .010), s, smoothstep(-.012, .0, d.y)); o = vec4(s, 1.); }`;
 export const STEAM_VS = VC + `in vec4 aI0; uniform float uTime; out vec2 vUv; out float vA; out vec3 vP; out float vS; void main(){ float t = fract(uTime*aI0.w + aI0.y*0.0 + float(gl_InstanceID)*.173); vec3 c = vec3(aI0.x, aI0.y + t*1.5, aI0.z) + vec3(sin(t*5. + float(gl_InstanceID))*.14, 0., cos(t*4. + float(gl_InstanceID)*1.7)*.12); float r = mix(.16, .62, t); vec3 R = vec3(viewMatrix[0][0], viewMatrix[1][0], viewMatrix[2][0]), U = vec3(viewMatrix[0][1], viewMatrix[1][1], viewMatrix[2][1]); vP = c + (R*position.x + U*position.y)*r; vUv = position.xy; vA = smoothstep(0., .15, t)*(1. - t)*.34; vS = float(gl_InstanceID); gl_Position = projectionMatrix*viewMatrix*vec4(vP, 1.); }`;
 export const STEAM_FS = COMMON + `in vec2 vUv; in float vA; in vec3 vP; in float vS; uniform sampler2D uNoise; uniform float uTime; layout(location=0) out vec4 o; void main(){ float d = length(vUv); float n = texture(uNoise, vUv*.12 + vec2(vS*.31, vS*.17 - uTime*.03)).r; float a = smoothstep(1., .1, d)*smoothstep(.25, .75, n)*vA; o = vec4(vec3(.52, .43, .34), a); }`;
 

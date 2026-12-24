@@ -3,7 +3,7 @@ import sys; sys.path.insert(0,'/home/claude/scratch/opus/build')
 import numpy as np, pickle, json, os; from scipy.spatial import cKDTree
 import place; from crowd import *
 T='/home/claude/scratch/opus/tex/'; OUT='/home/claude/scratch/opus/raw/'; os.makedirs(OUT,exist_ok=True)
-S=pickle.load(open(T+'scene.pkl','rb')); M,G,parts=S['M'],S['G'],S['parts']; IR={k:np.load(T+f'irr_{k}.npy') for k in('v','p','h','d')} if os.path.exists(T+'irr_h.npy') else None
+S=pickle.load(open(T+'scene.pkl','rb')); M,G,parts=S['M'],S['G'],S['parts']; IR={k:np.load(T+f'irr_{k}.npy') for k in('v','p','d')} if os.path.exists(T+'irr_v.npy') else None
 IRR=float(os.environ.get('IRR','6')) # range of the light encoding
 B=[]; J=dict(blocks=[],shared={},inst=[],loose=[],irrRange=IRR); fb=open(OUT+'blocks.bin','wb'); off=0
 def blk(a,stride=None,mode='ATTRIBUTES'):
@@ -75,7 +75,7 @@ for k,n in sorted(used,key=str):
         o=dict(parts[n][k]); o['UV']=wrapuv(o,o['F']) if k=='v' else o['UV']; SH[(k,n)]=(nm,share(nm,o,o['F'],k))
 # ---- instances and loose geometry
 irrs=[]; io=0
-loose={}; CAST=[]; CLIP=dict(tourist_f='photo',texting_m='text',uncle='look',cook_f='cook',cook_m='cook',diner1='eat',diner4='eat',diner2='sit',diner3='sit',talk_f='gest',talk_m='talk',phone_m='phone',clerk_f='clerk',clerk_m='clerk')
+loose={}; CAST=[]; _C=dict(tourist_f='photo',texting_m='text',uncle='look',cook_f='cook',cook_m='cook',diner1='eat',diner4='eat',diner2='sit',diner3='sit',talk_f='gest',talk_m='talk',phone_m='phone',clerk_f='clerk',clerk_m='clerk')
 latof=lambda c:float(np.hypot(c[0]+place.RAD,c[1])-place.RAD)
 VEH=[(q['src'][2],np.array(q['src'][2])[:3,3],2.45 if q['src'][1][0]!='bike' else 1.05) for q in G['v'] if q['src'] and q['src'][1][0] in('taxi','green_tuk','bike')]; VI={}
 def vehof(q): # number plates, roof signs and glass that belong to a parked vehicle go with it when it is shoved
@@ -101,13 +101,13 @@ for g in G:
     vo=fo=0
     for q in G[g]:
         n,f=q['n'],q['f']; s=sof(q['c']); c=chunk(s)
-        if OUT_(q): m=q['src'][2]; A=np.array([[1,0,0,0],[0,0,1,0],[0,-1,0,0],[0,0,0,1.]]); m=A@m@np.linalg.inv(A); CAST.append(dict(who=q['src'][1],clip=CLIP[q['src'][1]],m=[round(float(x),4) for x in m[:3].T.ravel()]))
-        elif q['src']:
+        if q['src']:
             if q['src'][0]=='v' and q['src'][1][0] in('taxi','green_tuk','bike'): VI[[i for i,(m_,c_,r_) in enumerate(VEH) if np.allclose(m_,q['src'][2])][0]]=len(J['inst'])
             nm,ix=SH[(q['src'][0],q['src'][1])]; m=q['src'][2]; A=np.array([[1,0,0,0],[0,0,1,0],[0,-1,0,0],[0,0,0,1.]]); m=A@m@np.linalg.inv(A); irrs.append(encI(I[vo:vo+n][ix])); J['inst'].append([nm,[round(float(x),5) for x in m[:3].T.ravel()],[round(float(x),3) for x in q['src'][3]],io,c]); io+=len(ix)
         else: loose.setdefault((g,c if g!='k' else 0,(0 if g!='v' else 1 if q['d']<.75 else 2 if q['d']<1.9 else 0),vehof(q) if g in('s','g') else None),[]).append((vo,n,fo,f))
         vo+=n; fo+=f
     if g in('p','v','h','d'): M[g]['I']=I
+for n,cl,m in S['cast']: A=np.array([[1,0,0,0],[0,0,1,0],[0,-1,0,0],[0,0,0,1.]]); m=A@m@np.linalg.inv(A); CAST.append(dict(who=n,clip=cl,m=[round(float(x),4) for x in m[:3].T.ravel()]))
 for (g,c,small,vh),L in sorted(loose.items(),key=str):
     o=M[g]; vi=np.concatenate([np.arange(a,a+n) for a,n,_,_ in L]); F=np.concatenate([o['F'][b:b+f] for _,_,b,f in L]); r=np.zeros(len(o['P']),int); r[vi]=np.arange(len(vi)); F=r[F]; q={k:o[k][vi] for k in o if k!='F' and len(o[k])==len(o['P'])}
     if g in('w','v','k'): q['UV']=wrapuv(q,F)
@@ -118,7 +118,7 @@ for (g,c,small,vh),L in sorted(loose.items(),key=str):
     J['loose'].append(d)
 J['irr']=blk(np.concatenate([np.concatenate(irrs),np.full((io,1),255,np.uint8)],1))
 if IR:
-    pm=np.load(T+'probe_meta.npy'); ns,s0,ds,nl,nz=int(pm[0]),pm[1],pm[2],int(pm[3]),int(pm[4]); p=np.load(T+'irr_pr.npy').reshape(nz,nl,ns,6,3,3).mean(4); J['probe']=dict(ns=ns,s0=float(s0),ds=float(ds),nl=nl,nz=nz,lats=[-9.0,-6.2,-3.2,0,3.2,6.2,9.0],b=blk(np.concatenate([encI(p.reshape(-1,3)),np.full((nz*nl*ns*6,1),255,np.uint8)],1)))
+    pm=np.load(T+'probe_meta.npy'); ns,s0,ds,nl,nz=int(pm[0]),pm[1],pm[2],int(pm[3]),int(pm[4]); p=np.load(T+'irr_pr.npy').reshape(nz,nl,ns,6,3,3).mean(4); J['probe']=dict(ns=ns,s0=float(s0),ds=float(ds),nl=nl,nz=nz,lats=[-13.0,-11.0,-9.0,-6.2,-3.2,0,3.2,6.2,9.0,11.0,13.0],b=blk(np.concatenate([encI(p.reshape(-1,3)),np.full((nz*nl*ns*6,1),255,np.uint8)],1)))
 J['uvs']=UVS; J['park']=S['park']; J['road']=dict(R=place.RAD,HR=place.HR,SW=place.SW,KH=place.KH,CH=CH,SOF=SOF)
 exec(open('/home/claude/scratch/opus/build/export_people.py').read())
 exec(open('/home/claude/scratch/opus/build/export_dyn.py').read()) if os.path.exists(T+'dyn.pkl') else None

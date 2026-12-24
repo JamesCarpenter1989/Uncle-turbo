@@ -75,7 +75,7 @@ data it downloads and builds (MakeHuman base mesh, targets, skins, proxies) is
 CC0 1.0 (public domain); see scripts/ASSETS_LICENSE.txt. Characters you export
 are yours to use, commercially or otherwise, without attribution.
 
-==== zstddec, ktx-parse (inside three.js's KTX2 loader)
+==== ktx-parse and zstddec, both MIT, Don McCurdy (inside three.js's KTX2 loader)
 ktx-parse
 The MIT License (MIT)
 

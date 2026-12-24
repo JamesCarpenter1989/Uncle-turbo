@@ -9,5 +9,5 @@ def body(q,m,hz):
     F=m['F'] if 'mats' not in m else nolash(m); ix,F2=order(F,len(m['R0'])); z=m['R0'][:,2]; h=np.clip(z/1.3,0,1); ao=.62+.33*h # the ground shades the legs
     o=dict(P=m['R0'],N=m['RN'],UV=m['UV'],L=np.zeros(len(z)),T=np.repeat((2*ao**2)[:,None],3,1),E=np.zeros(len(z)),R=m['R'],K=m['K']); P=yup(o['P'][ix]); lo,hi=P.min(0),P.max(0); sc=float((hi-lo).max()*1.0001); r=vb(o,ix,UVS['h'],False,lo,sc)
     w=np.round(m['bw'][ix]*255).astype(int); w[:,0]+=255-w.sum(1); r+=[blk(m['bi'][ix].astype(np.uint8)),blk(np.clip(w,0,255).astype(np.uint8))]; return dict(lo=lo.tolist(),sc=sc,b=r,i=blk(F2.astype(np.uint32).ravel(),mode='TRIANGLES'),n=len(ix))
-for n in sorted({c['who'] for c in CAST}|{'rider','walk1','walk2','walk3','walk4'}):
+for n in sorted({c['who'] for c in CAST}|{'rider','cook_m','walk1','walk2','walk3','walk4'}):
     q=person(n); jj=np.array([q['J'][q['bones'].index(b)] if b in q['bones'] else q['J'][q['bones'].index(BN[PAR[i]])] for i,b in enumerate(BN)]); mp=np.array([BN.index(b) for b in q['bones']]); d=body(q,dict(q,bi=mp[q['bi']]),0); l=body(q,dict(q['lo'],bi=mp[q['lo']['bi']]),0); d['far']=l; d['layer']=HI[n]; d['hz']=float(jj[0,2]); d['J']=np.round(yup(jj),5).ravel().tolist(); J['chars'][n]=d

@@ -1,6 +1,6 @@
 """The Neon Tiger, the pink taxi and the motorbike. x right, y forward, z up, origin on the road."""
 from geo import *
-CH=dict(layer='gloss',tint='#e6e9ee',metal=1,rough=.07); BL=dict(layer='gloss',tint='#0b3fb8',metal=.35,rough=.13); BL2=dict(layer='gloss',tint='#07246e',metal=.35,rough=.15); BK=dict(layer='gloss',tint='#121315',rough=.45); RED=dict(layer='vinyl',tint='#c2121c',rough=.42); RUB=dict(layer='gloss',tint='#141414',rough=.8); STEEL=dict(layer='brushed',tint='#b9bec4',metal=.9,rough=.5)
+CH=dict(layer='gloss',tint='#e6e9ee',metal=1,rough=.07); BL=dict(layer='gloss',tint='#1552e6',metal=.35,rough=.13); BL2=dict(layer='gloss',tint='#0b36a8',metal=.35,rough=.15); BK=dict(layer='gloss',tint='#121315',rough=.45); RED=dict(layer='vinyl',tint='#c2121c',rough=.42); RUB=dict(layer='gloss',tint='#141414',rough=.8); STEEL=dict(layer='brushed',tint='#b9bec4',metal=.9,rough=.5)
 def both(g,P,U,layer,tint,grp,th=.012,intint=None,**k):
     """a thin shell: the face, and its inside a little further in"""
     P=np.asarray(P,float); U=np.asarray(U,float); du=np.gradient(P,axis=1); dv=np.gradient(P,axis=0); N=np.cross(du,dv); N/=np.maximum(np.linalg.norm(N,axis=2,keepdims=True),1e-9)
@@ -155,7 +155,8 @@ def alloy(g,grp,r,w):
         for i in range(5):
             for d in(-.16,.16): a=2*math.pi*i/5+d; b=2*math.pi*i/5+d*.4; g.tube([(rim*.14*math.cos(b),rim*.14*math.sin(b),s*.62),(rim*.92*math.cos(a),rim*.92*math.sin(a),s*.74)],[.020,.015],5,g=grp,tint='#c4c8cc',metal=1,rough=.25)
         pr=[(.05,s*.55),(.045,s*.78),(.001,s*.80)]; g.lathe(pr if q>0 else pr[::-1],12,g=grp,tint='#aeb3b8',metal=1,rough=.2); pr=[(rim*.62,s*.1),(.001,s*.1)]; g.lathe(pr if q>0 else pr[::-1],16,g=grp,tint='#3a3c3e',metal=.8,rough=.5)
-def taxi(g,grp='h',col='#e0308a',lamps=True,sign=True):
+def taxi(g,grp='h',col='#e0308a',lamps=True,sign=True,col2=None):
+    col2=col2 or col; TOP=hexc(col2); SIDE=hexc(col)
     PT=dict(layer='gloss',tint=col,metal=.12,rough=.13); BLK=dict(layer='gloss',tint='#0c0d0f',rough=.3); L=2.22; wy=(1.36,-1.30); wr=.315; AR=.375
     sm=lambda a,b,x:(lambda t:t*t*(3-2*t))(min(1,max(0,(x-a)/(b-a))))
     hw=lambda y:.868*(1-.115*(max(0,y-.9)/1.32)**2.4-.075*(max(0,-y-1.2)/1.02)**2.4)
@@ -187,8 +188,9 @@ def taxi(g,grp='h',col='#e0308a',lamps=True,sign=True):
             for u in np.linspace(-1,1,n): row.append((x*u,ys[i]+q*(max(0,bow)+.02)*(1-abs(u)**5)*(1 if True else 0),z))
             P.append(row)
         P=np.array(P); return P
+    nbody=len(g.G.get(grp,[]))
     for s in(1,-1):
-        S=R.copy(); S[:,:,0]*=s; U=np.stack([S[:,:,1],S[:,:,2]],-1); g.sheet(S[:,::-1] if s>0 else S,U,grp=None or None,g=grp,**{k:v for k,v in PT.items()}) if False else g.sheet(S if s<0 else S[:,::-1],U,PT['layer'],PT['tint'],grp,metal=PT['metal'],rough=PT['rough'])
+        S=R.copy(); S[:,:,0]*=s; U=np.stack([S[:,:,1],S[:,:,2]],-1); g.sheet(S[:,::-1] if s>0 else S,U,grp=None or None,g=grp,**{k:v for k,v in PT.items()}) if False else None; SS=S if s<0 else S[:,::-1]; g.sheet(SS,U,PT['layer'],np.where((SS[:,:,2]>np.array([[belt(y)-.004 for y in r] for r in SS[:,:,1]]))[...,None],TOP,SIDE),grp,metal=PT['metal'],rough=PT['rough'])
         for w in wy: # black wheel wells
             a=np.linspace(0,math.pi,18); W_=np.array([[(s*x,w+AR*math.cos(t),wr+AR*math.sin(t)) for t in a] for x in(.50,hw(w)*.985)]); g.sheet(W_ if s>0 else W_[:,::-1],np.zeros((2,18,2)),'gloss','#060606',grp,rough=.9); g.quad(*[(s*.5,w+dy*s,z) for dy,z in((AR,.1),(-AR,.1),(-AR,.75),(AR,.75))],'gloss','#050505',grp,rough=.9)
         # seams, sills, handles, rubbing strip
@@ -197,7 +199,7 @@ def taxi(g,grp='h',col='#e0308a',lamps=True,sign=True):
         g.tube([so(y,.27) for y in np.linspace(.90,-.90,14)],.0035,4,g=grp,**BLK); g.tube([so(y,.52,.004) for y in np.linspace(.88,-.88,20)],.012,6,g=grp,tint=col,rough=.3)
         for yy in(.08,-.86): g.rbox(*sorted((s*(side(yy,.78)+.004),s*(side(yy,.78)+.030))),yy,yy+.17,.77,.795,.01,2,g=grp,tint='#c8ccd0',metal=1,rough=.1)
         g.rbox(*sorted((s*.88,s*1.05)),.72,.80,.93,1.06,.03,3,g=grp,**{k:v for k,v in PT.items()}); g.quad(*[(s*x,.715,z) for x,z in(((.90,.945),(1.035,.945),(1.035,1.045),(.90,1.045)) if s>0 else ((1.035,.945),(.90,.945),(.90,1.045),(1.035,1.045)))],'gloss','#c8d0d8',grp,metal=1,rough=.03)
-    F,B=ends(1),ends(-1); 
+    nbody2=len(g.G[grp]); F,B=ends(1),ends(-1); 
     for P,q in((F,1),(B,-1)): P=P[:,::-1] if q>0 else P; U=P[:,:,[0,2]].copy(); g.sheet(P,U,'gloss',col,grp,metal=.12,rough=.13)
     # front: lamps, grille, lower intake;  back: lamps, plate, bumper line
     fy=lambda x,z,q:(ys[-1] if q>0 else ys[0])+q*(max(0,.085*(1-((z-.45)/.62)**2))+.02)*(1-abs(x/side(ys[-1] if q>0 else ys[0],min(z,.72)))**5)
@@ -216,13 +218,22 @@ def taxi(g,grp='h',col='#e0308a',lamps=True,sign=True):
     def ring(t,v):
         """t 0..1 round the car, v 0 shoulder .. 1 roof edge"""
         a=2*math.pi*t; c,s_=math.cos(a),math.sin(a); e=.36; cx=np.sign(s_)*abs(s_)**e; cy=np.sign(c)*abs(c)**e; y0,y1=[Yb[k]+(Yt[k]-Yb[k])*(v**.92) for k in(0,1)]; h=.80-.185*v**1.15; ym=(y0+y1)/2; y=ym+cy*(y1-y0)/2; zb=belt(y)+.022; return cx*h,y,zb+(zt-.02*0-zb)*v-.012*abs(cx)*v
-    n=97; tt=np.linspace(0,1,n); vv=np.linspace(0,1,9); P=np.array([[ring(t,v) for t in tt] for v in vv]); g.sheet(P[:,::-1],np.stack([P[:,::-1,1],P[:,::-1,2]],-1),'gloss',col,grp,metal=.12,rough=.13)
+    n=97; tt=np.linspace(0,1,n); P=np.array([[ring(t,v) for t in tt] for v in np.linspace(0,1,9)]); d=.105; v0,v1=.075,.905
+    def tat(y,v,s_):
+        lo,hi=(.12,.38) if s_>0 else (.62,.88); ts=np.linspace(lo,hi,400); return ts[np.argmin([abs(ring(t,v)[1]-y) for t in ts])]
+    E_=lambda v,s_:[tat(p+(q-p)*v,v,s_) for p,q in((.79,.29),(-.01,-.01),(-.11,-.11),(-1.09,-.65))] # where the side windows begin and end
+    vs=np.linspace(v0,v1,9); eR=[E_(v,1) for v in vs]; eL=[E_(v,-1) for v in vs]; strips=[[(d,e[0]) for e in eR],[(e[1],e[2]) for e in eR],[(e[3],.5-d) for e in eR],[(.5+d,e[3]) for e in eL],[(e[2],e[1]) for e in eL],[(e[0],1-d) for e in eL]]
+    G_=[np.array([[ring(t,v) for t in tt] for v in q]) for q in(np.linspace(0,v0,2),np.linspace(v1,1,3))]+[np.array([[ring(a_+(b_-a_)*u,v) for u in np.linspace(0,1,9)] for v,(a_,b_) in zip(vs,q)]) for q in strips]
+    for X in G_: # painted outside, pale lining inside
+        o=X[:,::-1]; g.sheet(o,np.stack([o[:,:,1],o[:,:,2]],-1),'gloss',col2,grp,metal=.12,rough=.13); i_=X*np.array([.972,.985,1]); g.sheet(i_,np.stack([i_[:,:,1],i_[:,:,2]],-1),'gloss','#b8b3a6',grp,rough=.8)
+    Mi=np.linalg.inv(g.M)
+    for q in g.G[grp][nbody:nbody2]: c=q['P']@Mi[:3,:3].T+Mi[:3,3]; c=c[q['F']].mean(1); q['F']=q['F'][~((np.abs(c[:,0])<.74)&(c[:,1]<1.10)&(c[:,1]>-1.58)&(c[:,2]>np.array([belt(y)-.002 for y in c[:,1]])))]
     # roof: rings shrinking to the middle with a slight crown
-    c=np.array([0,(Yt[0]+Yt[1])/2,0]); edge=P[-1]; Q=np.array([[tuple(c+(p-c)*np.array([k,k,0])+np.array([0,0,p[2]*0+zt+.045*(1-k**2.2)-.012*k*abs(p[0])/.62*1.0])) for p in edge] for k in(1,.93,.8,.55,.25,.001)]); Q[0]=edge; g.sheet(Q[:,::-1],Q[:,::-1,:2].copy(),'gloss',col,grp,metal=.12,rough=.13)
+    c=np.array([0,(Yt[0]+Yt[1])/2,0]); edge=P[-1]; Q=np.array([[tuple(c+(p-c)*np.array([k,k,0])+np.array([0,0,p[2]*0+zt+.045*(1-k**2.2)-.012*k*abs(p[0])/.62*1.0])) for p in edge] for k in(1,.93,.8,.55,.25,.001)]); Q[0]=edge; g.sheet(Q[:,::-1],Q[:,::-1,:2].copy(),'gloss',col2,grp,metal=.12,rough=.13); g.sheet(Q-np.array([0,0,.03]),Q[:,:,:2].copy(),'gloss','#c9c4b8',grp,rough=.8)
     # glass laid just outside: windscreen, back light, four side windows
     def pane(t0,t1,v0,v1,o=.004,nn=14,sl=0): 
         T=np.array([[np.array(ring(t0+(t1-t0)*u,v0+(v1-v0)*w)) for u in np.linspace(0,1,nn)] for w in np.linspace(0,1,7)]); C=np.array([0,-.2,.6]); 
-        N=np.cross(np.gradient(T,axis=1),np.gradient(T,axis=0)); N/=np.linalg.norm(N,axis=2,keepdims=True); T=T-N*o if True else T; g.sheet(T[:,::-1],np.zeros((7,nn,2)),'gloss',(.20,.22,.25),grp,rough=.05,metal=1)
+        N=np.cross(np.gradient(T,axis=1),np.gradient(T,axis=0)); N/=np.linalg.norm(N,axis=2,keepdims=True); T=T-N*o if True else T; g.sheet(T[:,::-1],np.zeros((7,nn,2)),'gloss',(.02,.03,.03),grp+'g',rough=.72)
     d=.105; pane(-d,d,.06,.93); pane(.5-d,.5+d,.10,.93)
     # find ring parameters whose y is where a side window should start and stop
     def tat(y,v,s_): 
@@ -231,8 +242,19 @@ def taxi(g,grp='h',col='#e0308a',lamps=True,sign=True):
         for (a0,a1,b0,b1) in(((.80,-.02,.30,-.02)),(-.10,-1.10,-.10,-.66)):
             T=[]
             for v in np.linspace(.07,.90,7): ya,yb=a0+(b0-a0)*v,a1+(b1-a1)*v; t0,t1=tat(ya,v,s_),tat(yb,v,s_); T.append([ring(t,v) for t in np.linspace(t0,t1,12)])
-            T=np.array(T); N=np.cross(np.gradient(T,axis=1),np.gradient(T,axis=0)); N/=np.linalg.norm(N,axis=2,keepdims=True); N*=np.sign(N[:,:,:1])*s_; T=T+N*.004; g.sheet(T if s_<0 else T[:,::-1],np.zeros((7,12,2)),'gloss',(.20,.22,.25),grp,rough=.05,metal=1) if True else 0
+            T=np.array(T); N=np.cross(np.gradient(T,axis=1),np.gradient(T,axis=0)); N/=np.linalg.norm(N,axis=2,keepdims=True); N*=np.sign(N[:,:,:1])*s_; T=T+N*.004; g.sheet(T if s_<0 else T[:,::-1],np.zeros((7,12,2)),'gloss',(.02,.03,.03),grp+'g',rough=.72)
             o=np.concatenate([T[0],T[1:,-1],T[-1][::-1][1:],T[::-1][1:,0]]); g.tube(o,.007,5,g=grp,**BLK)
+    # the cabin: a dark tub, two front seats and a bench, a dashboard with a meter, a wheel on the right, a garland on the mirror
+    I=dict(layer='vinyl',tint='#4a4e56',rough=.8); D_=dict(layer='gloss',tint='#1c1d21',rough=.7); y0,y1=-1.45,1.05
+    for s in(-1,1): X=s*.74; g.quad(*([(X,y1,.35),(X,y0,.35),(X,y0,.93),(X,y1,.93)] if s>0 else [(X,y0,.35),(X,y1,.35),(X,y1,.93),(X,y0,.93)])[::-1],g=grp,**D_)
+    g.quad((-.74,y0,.35),(.74,y0,.35),(.74,y1,.35),(-.74,y1,.35),g=grp,**D_); g.quad((.74,y0,.35),(-.74,y0,.35),(-.74,y0,.93),(.74,y0,.93),g=grp,**D_); g.quad((-.74,y1,.35),(.74,y1,.35),(.74,y1,.93),(-.74,y1,.93),g=grp,**D_); g.box(-.74,.74,-1.62,-1.30,.90,.935,g=grp,**D_)
+    for s in(-1,1): g.rbox(s*.36-.24,s*.36+.24,-.12,.38,.36,.56,.05,2,g=grp,**I); g.push(tr(s*.36,-.10,.54)@rotx(.22)); g.rbox(-.23,.23,-.07,.07,0,.56,.05,2,g=grp,**I); g.rbox(-.12,.12,-.05,.05,.58,.76,.04,2,g=grp,**I); g.pop()
+    g.rbox(-.68,.68,-1.12,-.62,.36,.56,.05,2,g=grp,**I); g.push(tr(0,-1.12,.54)@rotx(.28)); g.rbox(-.68,.68,-.07,.07,0,.52,.05,2,g=grp,**I); g.pop()
+    g.rbox(-.72,.72,.72,1.05,.66,.90,.05,2,g=grp,**D_); g.push(tr(.36,.62,.86)@rotx(-1.15)); g.tube([(.17*math.cos(a),.17*math.sin(a),0) for a in np.linspace(0,6.283,25)],.013,6,g=grp,**D_); g.box(-.16,.16,-.02,.02,-.01,.01,g=grp,**D_); g.pop(); g.box(-.10,.10,.70,.716,.76,.83,'gloss','#ff3018',grp,em=.9 if lamps else .3)
+    g.box(-.12,.12,.60,.62,1.33,1.38,g=grp,**D_); g.tube([(0,.60,1.33),(.03,.585,1.22),(0,.58,1.16),(-.03,.585,1.22),(0,.60,1.33)],.010,5,'gloss','#f2b020',grp,rough=.6)
+    for s in(-1,1): # door badges, wipers
+        g.push(tr(s*(side(.42,.66)+.008),.42,.58)@rotz(math.pi/2*s)); g.sign('taxilogo',-.25,0,.5,.16,y=0,g=grp+'s'); g.pop(); g.tube([(s*.10,1.16,.955),(s*.42-.1,1.02,1.03)],.006,5,g=grp,**BLK)
+    g.tube([(-.62,-1.75,.96),(-.62,-1.95,1.45)],.004,4,g=grp,**BLK)
     if sign: g.push(tr(0,-.22,1.49)); g.rbox(-.30,.30,-.07,.07,0,.17,.03,2,g=grp,tint='#ffe48a',em=.5); [(g.push(rotz(math.pi*b)),g.sign('taxi',-.27,.0,.54,.17,y=-.073,g=grp+'s'),g.pop()) for b in(0,1)]; g.pop()
     g.rbox(-.62,.62,-2.0,2.0,.18,.34,.02,1,g=grp,**BLK)
     for x in(-.78,.78):

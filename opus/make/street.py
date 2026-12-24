@@ -81,6 +81,7 @@ def cables(g,S,sd):
             t=R.random(); s=s0+(s1-s0)*t; q=W(s,sd*(HR+SW-.05),R.uniform(4.4,7.2)); g.cable(pt(A,0,R.uniform(5.4,6.8)),q,R.uniform(.2,.7),.008,7,raw=True)
     for s,M in P: # loops hung on the pole
         for i in range(4): c=(M@np.array([R.uniform(-.1,.1),-.2,R.uniform(4.9,6.4),1]))[:3]; r=R.uniform(.2,.38); a=np.linspace(0,2*np.pi,15); u=M[:3,0]; pts=[c+u*r*math.cos(t)+np.array([0,0,1])*r*1.2*math.sin(t) for t in a]; [g.cable(p,q,0,.009,1,raw=True) for p,q in zip(pts[:-1],pts[1:])]
+GLOW=dict(p_kimhou='#ff4a1c',p_seafood='#1cff90',p_hotel='#ff3fb0',p_herb='#5aff7a',p_kimyue='#ff6a20',p_kimleaf='#ff8a28',p_dragon='#ff2fa8',p_foot='#7a5bff',p_karaoke='#e030ff',p_dimsum='#ff7a2a',p_cinema='#22c8ff',p_lotus='#20e0d0',p_kimfeng='#ff3a68',p_open24='#30ffa0',p_kimhun='#ff2010',p_noodle='#ffb010',p_congee='#ff6a10')
 def projecting(g,s,sd,name,z,off=.35,scale=1.):
     """a double-faced sign held out over the pavement on a steel frame"""
     q=SIGNS[name]; w,h=q['w']*scale,q['h']*scale; g.push(frame_at(s,sd*(HR+SW),z)@(rotz(math.pi) if sd<0 else np.eye(4)))
@@ -88,6 +89,8 @@ def projecting(g,s,sd,name,z,off=.35,scale=1.):
     x0,x1=-off-w,-off; d=.13; g.sign(name,x0,0,w,h,y=-d); g.sign(name,x0,0,w,h,y=d,back=True)
     c='#3a1c1c' if 'kim' in name or name=='p_china' else '#2b2f30'
     g.box(x0-.03,x1+.03,-d+.004,d-.004,-.03,h+.03,'paint',c,'v',skip='fb')
+    if name in GLOW: # the sign throws its colour along the fronts beside it
+        for yy in(-1,1): g.light('AREA',((x0+x1)/2,yy*(d+.22),h*.5),34*w*h**.7,GLOW[name],w*.8,h*.8,(.75,yy,-.05))
     for zz in(.12*h,.88*h): g.box(x1,.05,-.03,.03,zz-.03,zz+.03,'paint','#6a6258','v'); g.tube([(x1-.2,0,zz+.02),(.0,0,zz+.85)],.012,5,tint='#4a4a48')
     for xx in np.linspace(x0+.1,x1-.1,4): 
         for yy in(-d-.012,d+.012): pass
@@ -237,6 +240,10 @@ def skyline(g):
         g.push(frame_at(s,l,0)); k=dict(layer=layer,g='k',em=em); t=(.25,.26,.3)
         g.box(-w/2,w/2,-d/2,d/2,0,h,tint=t,skip='tu',**k); g.box(-w/2,w/2,-d/2,d/2,h,h+1,'flat','#16181d','k',skip='u',em=0)
         if top: g.box(-w/3,w/3,-d/3,d/3,h,h+top,tint=t,skip='u',**k)
+        q=R.random(); c=R.choice(['#ff2fa8','#28d8ff','#8a4bff','#ffb030','#ff3a4a'])
+        if q<.55:
+            for z in((h-1.2,h-.5) if q<.35 else (h-1.2,)): [g.box(x0,x1,y0,y1,z,z+.45,'flat',c,'k',em=2.6) for x0,x1,y0,y1 in((-w/2-.15,w/2+.15,-d/2-.15,-d/2),(-w/2-.15,w/2+.15,d/2,d/2+.15),(-w/2-.15,-w/2,-d/2,d/2),(w/2,w/2+.15,-d/2,d/2))]
+        if q<.16: [g.box(x-.2,x+.2,-d/2-.2,-d/2,h*.35,h-1.2,'flat',c,'k',em=2.2) for x in(-w/2,w/2)]
         g.box(-.3,.3,-.3,.3,h+top,h+top+6,'flat','#222','k'); g.sphere((0,0,h+top+6.3),.45,6,4,tint='#ff2010',g='k',em=8); g.pop()
     for i in range(30):
         s=R.uniform(230,430); l=R.uniform(-190,190); tower(s,l,R.uniform(16,30),R.uniform(16,28),R.uniform(34,120)*(1.25 if abs(l)<60 else 1),R.choice(['sky1','sky2','sky3','sky2']),R.uniform(.25,.6),R.choice([0,0,8,14]))
@@ -260,13 +267,14 @@ def cart(g,s,sd,kind,menu,uc): g.push(frame_at(s,sd*(HR+.95),KH)); g.part(('cart
 def build(g):
     R=g.R; ground(g)
     # ---- rows of shophouses: (width, kind, fascia, style) from the start end to the gate
-    right=[(4.7,'shut','f_cloth','plain'),(4.5,'goods','f_pharm','tile'),(4.8,'gold','f_kimlei','classic'),(4.4,'shut',None,'balcony'),(4.6,'food','f_noodle','modern'),(4.7,'herb','f_herb','breeze'),(4.6,'shut','f_cloth','tile'),(4.5,'goods','f_bakery','plain'),
-     (4.8,'gold','f_kimhou','classic'),(4.8,'gold','f_kimyue','modern'),(4.5,'tea','f_tea','balcony'),(4.7,'gold','f_kimhun','tile'),(4.5,'shut',None,'plain'),(4.7,'food','f_seafood','breeze'),(4.8,'gold','f_kimleaf','classic'),(4.4,'herb','f_birdnest','tile2'),(4.7,'gold','f_kimlei','modern'),
-     (4.6,'shut','f_cloth','balcony'),(4.6,'goods','f_pharm','tile'),(4.8,'gold','f_kimhou','plain'),(4.5,'food','f_noodle','classic'),(4.7,'herb','f_herb','modern'),(4.6,'gold','f_kimhun','tile2'),(4.5,'shut',None,'breeze'),(4.7,'goods','f_bakery','balcony'),(4.7,'gold','f_kimyue','classic'),(4.6,'food','f_seafood','plain'),(4.6,'shut','f_cloth','tile')]
-    left=[(4.6,'food','f_seafood','tile'),(4.7,'gold','f_kimleaf','plain'),(4.5,'shut',None,'modern'),(4.7,'herb','f_birdnest','classic'),(4.6,'goods','f_bakery','balcony'),(4.7,'gold','f_kimyue','tile2'),(4.5,'shut','f_cloth','breeze'),(4.7,'gold','f_kimhun','plain'),(4.6,'food','f_noodle','classic'),
-     (4.6,'herb','f_herb','tile'),(4.8,'gold','f_kimleaf','modern'),(4.8,'gold','f_kimlei','balcony'),(4.5,'goods','f_pharm','plain'),(4.7,'herb','f_birdnest','classic'),(4.7,'gold','f_kimyue','breeze'),(4.5,'shut',None,'tile'),(4.8,'gold','f_kimhou','tile2'),(4.6,'tea','f_tea','modern'),(4.6,'food','f_seafood','balcony'),
-     (4.8,'gold','f_kimhun','classic'),(4.5,'shut','f_cloth','plain'),(4.6,'goods','f_bakery','tile'),(4.8,'gold','f_kimleaf','breeze'),(4.6,'herb','f_herb','plain'),(4.5,'shut',None,'modern'),(4.8,'gold','f_kimlei','classic'),(4.6,'food','f_noodle','balcony'),(4.6,'goods','f_pharm','tile2')]
-    right+=[(a,b,c,d) for (a,b,c,_),d in zip(right[4:15],['tile2','modern','classic','plain','balcony','tile','breeze','classic','plain','modern','tile'])]; left+=[(a,b,c,d) for (a,b,c,_),d in zip(left[8:19],['plain','tile2','balcony','classic','modern','tile','breeze','plain','classic','balcony','modern'])]
+    right=[(4.7,'shut','f_cloth','plain'),(4.5,'goods','f_pharm','tile'),(4.8,'gold','f_kimlei','classic'),(4.4,'goods','f_coffee','balcony'),(4.6,'food','f_noodle','modern'),(4.7,'herb','f_herb','breeze'),(4.6,'goods','f_massage','tile'),(4.5,'goods','f_bakery','plain'),
+     (4.8,'gold','f_kimlung','classic'),(4.6,'food','f_dimsum','modern'),(4.5,'tea','f_tea','balcony'),(4.7,'shut',None,'tile'),(4.7,'gold','f_kimfeng','classic'),(4.7,'food','f_seafood','breeze'),(4.8,'gold','f_kimleaf','classic'),(4.4,'herb','f_birdnest','tile2'),(4.7,'gold','f_kimlin','modern'),
+     (4.6,'goods','f_mart','balcony'),(4.6,'goods','f_amulet','tile'),(4.8,'gold','f_kimhou','plain'),(4.5,'food','f_noodle','classic'),(4.7,'goods','f_fruit','modern'),(4.6,'gold','f_kimhai','tile2'),(4.5,'shut',None,'breeze'),(4.7,'goods','f_pharm','balcony'),(4.7,'gold','f_kimma','classic'),(4.6,'goods','f_massage','plain'),(4.6,'shut','f_cloth','tile'),
+     (4.8,'gold','f_kimyue','tile2'),(4.5,'goods','f_coffee','modern'),(4.7,'gold','f_kimhun','classic'),(4.6,'food','f_seafood','plain'),(4.8,'gold','f_kimlung','balcony'),(4.4,'herb','f_herb','tile'),(4.7,'goods','f_mart','breeze'),(4.6,'gold','f_kimfeng','classic'),(4.6,'food','f_dimsum','plain'),(4.8,'gold','f_kimlei','modern'),(4.5,'shut',None,'tile')]
+    left=[(4.6,'food','f_seafood','tile'),(4.7,'gold','f_kimleaf','plain'),(4.5,'goods','f_mart','modern'),(4.7,'herb','f_birdnest','classic'),(4.6,'goods','f_bakery','balcony'),(4.7,'gold','f_kimma','tile2'),(4.5,'shut','f_cloth','breeze'),(4.7,'gold','f_kimhun','plain'),(4.6,'food','f_noodle','classic'),
+     (4.6,'goods','f_fruit','tile'),(4.8,'gold','f_kimyue','modern'),(4.5,'goods','f_massage','balcony'),(4.8,'gold','f_kimhou','classic'),(4.5,'goods','f_pharm','plain'),(4.7,'herb','f_herb','classic'),(4.7,'gold','f_kimhai','breeze'),(4.5,'goods','f_coffee','tile'),(4.8,'gold','f_kimlin','tile2'),(4.6,'tea','f_tea','modern'),(4.6,'food','f_dimsum','balcony'),
+     (4.8,'gold','f_kimlung','classic'),(4.5,'goods','f_amulet','plain'),(4.6,'goods','f_bakery','tile'),(4.8,'gold','f_kimleaf','breeze'),(4.6,'herb','f_birdnest','plain'),(4.5,'shut',None,'modern'),(4.8,'gold','f_kimfeng','classic'),(4.6,'food','f_noodle','balcony'),(4.6,'goods','f_mart','tile2'),
+     (4.8,'gold','f_kimlei','plain'),(4.5,'goods','f_massage','tile2'),(4.7,'gold','f_kimma','balcony'),(4.6,'food','f_seafood','classic'),(4.6,'goods','f_fruit','modern'),(4.8,'gold','f_kimyue','tile'),(4.5,'goods','f_coffee','breeze'),(4.7,'gold','f_kimhun','plain'),(4.5,'shut',None,'classic'),(4.7,'gold','f_kimhou','modern')]
     info=[]
     for sd,row in((1,right),(-1,left)):
         s=S0+.5
@@ -282,9 +290,9 @@ def build(g):
     for sd in(-1,1):
         for i in range(8): g.push(frame_at(S1+8+i*4.65,sd*23.4,0)@rotz(-math.pi/2 if sd>0 else math.pi/2)); shophouse(g,4.6,['shut','goods','shut','food','shut','gold','shut','shut'][(i+(sd>0)*3)%8],None if i%2 else 'f_cloth',STY[(i*5+sd)%8],3) if i%2==0 or True else 0; g.pop()
     # ---- signs over the street
-    ps=[(1,-30,'p_kimhun',5.2),(-1,-26,'p_seafood',5.0),(1,-12,'p_noodle',5.0),(-1,-9,'p_kimyue',5.6),(-1,6,'p_congee',4.9),(1,8,'p_herb',5.2),(1,13.4,'p_kimhou',6.0),(-1,14.5,'p_birdnest',5.0),(1,20.6,'p_kimyue',5.2),(-1,23.5,'p_hotel',6.2),(1,27.8,'p_tea',4.9),(-1,29.4,'p_kimleaf',5.8),(1,33,'p_kimhun',6.2),(-1,38,'p_kimhun',5.0),
-        (1,41,'p_seafood',5.4),(-1,46,'p_herb',5.4),(1,47.4,'p_kimleaf',6.0),(-1,53,'p_noodle',5.0),(1,52.6,'p_birdnest',4.9),(-1,58,'p_kimyue',5.8),(1,59.5,'p_hotel',6.2),(-1,64.5,'p_kimhou',5.6),(1,67,'p_congee',4.9),(-1,71,'p_tea',5.0),(1,74.5,'p_kimhou',5.8),(-1,78,'p_seafood',5.4),(1,82,'p_noodle',5.0),(-1,85,'p_kimhun',6.0),(1,89,'p_kimyue',5.2),
-        (-1,94,'p_hotel',6.0),(1,97,'p_herb',5.2),(-1,101,'p_kimleaf',5.8),(1,105,'p_kimhun',6.0),(-1,109,'p_birdnest',5.0),(1,113,'p_seafood',5.4),(-1,117,'p_kimyue',5.4),(1,121,'p_kimleaf',5.6)]
+    ps=[(1,-30,'p_kimhun',5.2),(-1,-26,'p_seafood',5.0),(1,-20,'p_foot',5.4),(-1,-17,'p_dragon',5.6),(1,-12,'p_noodle',5.0),(-1,-9,'p_lotus',5.6),(1,-3,'p_cinema',5.8),(-1,0,'p_karaoke',5.6),(-1,6,'p_congee',4.9),(1,8,'p_herb',5.2),(1,13.4,'p_kimhou',6.0),(-1,14.5,'p_dimsum',5.2),(1,20.6,'p_foot',5.4),(-1,23.5,'p_hotel',6.2),(1,27.8,'p_dragon',5.6),(-1,30.4,'p_kimleaf',5.8),(1,34.5,'p_coffee',5.0),(-1,38,'p_cinema',5.8),
+        (1,41,'p_kimfeng',5.4),(-1,46,'p_herb',5.4),(1,47.4,'p_karaoke',5.8),(-1,53,'p_noodle',5.0),(1,54,'p_open24',6.4),(-1,58,'p_dragon',5.8),(1,60.5,'p_hotel',6.2),(-1,64.5,'p_foot',5.4),(1,67,'p_lotus',5.6),(-1,71,'p_tea',5.0),(1,74.5,'p_kimhou',5.8),(-1,78,'p_kimfeng',5.4),(1,82,'p_dimsum',5.2),(-1,85,'p_open24',6.6),(1,89,'p_cinema',5.8),
+        (-1,94,'p_hotel',6.0),(1,97,'p_herb',5.2),(-1,101,'p_kimyue',5.8),(1,105,'p_karaoke',5.8),(-1,109,'p_birdnest',5.0),(1,113,'p_seafood',5.4),(-1,117,'p_kimleaf',5.4),(1,121,'p_dragon',5.6)]
     for sd,s,n,z in ps: projecting(g,s,sd,n,z,R.choice([.25,.4,.6,.9]) if SIGNS[n]['w']<1.6 else .3)
     for s in(34,66,100): lanternstring(g,s)
     # ---- poles and cables

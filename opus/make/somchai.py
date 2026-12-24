@@ -89,12 +89,14 @@ def ImageFilter_blur(r):
 def main():
     export(); arm,ms=load('Somchai'); arm.animation_data_clear(); bpy.context.view_layer.update(); rest=snapshot(ms); J={b.name:np.array((arm.matrix_world@b.matrix).translation) for b in arm.pose.bones}; print({k:np.round(v,2).tolist() for k,v in J.items() if k in('Head','Neck','LeftArm','LeftForeArm','LeftHand','Spine2','Hips')})
     drive(arm,.42); PL=snapshot(ms); drive(arm,-.42); PR_=snapshot(ms); drive(arm,0); 
-    b=realise(ms,hook=lambda b:[attach(b,n,p) for n,p in(('rest',rest),('pl',PL),('pr',PR_))]); rk=matprops(b); print([m.name for m in b.data.materials]); hz=1e9
+    b=realise(ms,hook=lambda b:[attach(b,n,p) for n,p in(('rest',rest),('pl',PL),('pr',PR_))]); [bpy.data.objects.remove(o) for o in list(bpy.data.objects) if o is not b]; rk=matprops(b); print([m.name for m in b.data.materials]); hz=1e9
     co=np.array([v.co for v in b.data.vertices]); headz=co[:,2].max()-.30
     # spare the face and hands when thinning; the chains lose most
     thin(b,64000,headz)
     imp=lambda m:(1.5 if 'Skin' in m else .8 if 'inglet' in m else .4 if 'rouser' in m else 1)
-    atlas(b,'somchai',2048,headz,imp); q=arrays(b,rk); 
+    atlas(b,'somchai',2048,headz,imp); q=arrays(b,rk)
+    import people2 as P2; mt=P2.bakepass(b,'mat','mat',2048); ao=np.clip(P2.bakepass(b,'ao','ao',2048)[...,0],0,1)
+    A0=np.asarray(Image.open(T+'h/somchai_a.png')).copy(); mid=np.round(mt[...,0]*64).astype(int); isk=(mt[...,1]>.5)&np.isin(mid,[i for i,m in enumerate(q['mats']) if m.startswith('Skin') and 'detail' not in m]); rg=A0[...,:3].astype(np.float32)/255; L_=P2.lab(rg); me_=np.median(L_[isk],0); Lt=np.array([64,9.5,17.5],np.float32)+(L_-me_)*np.array([1.1,.85,.62]); L_=np.where(isk[...,None],Lt,L_); bl=cv2.GaussianBlur(L_[...,0],(0,0),2.); L_[...,0]=np.where(isk,L_[...,0]+(L_[...,0]-bl)*.8,L_[...,0]); rg=P2.unlab(L_); gold_=np.isin(mid,[i for i,m in enumerate(q['mats']) if any(t in m.lower() for t in('chain','gold','ring','watch','lens','frame','link'))]); aq=cv2.GaussianBlur(ao,(0,0),1.); k_=np.where(mt[...,1]>.5,np.where(isk,np.clip(.72+.30*aq,0,1),np.where(gold_,1.,.5+.5*aq)),1.)[...,None]; A0[...,:3]=(np.clip(rg*np.where(isk[...,None],np.concatenate([k_**.8,k_,k_**1.05],-1),k_),0,1)*255+.5).astype(np.uint8); Image.fromarray(A0).save(T+'h/somchai_a.png') 
     for n,k in(('rest','rest'),('pl','PL'),('pr','PR')): q[k]=fetchattr(b,n)[q['vi']]
     # ---- ink: where is every texel on the resting body?
     S=2048; A=np.asarray(Image.open(T+'h/somchai_a.png')).copy(); pos=np.zeros((S,S,3),np.float32); hit=np.zeros((S,S),bool); skin=[i for i,m in enumerate(q['mats']) if m.startswith('Skin') and 'detail' not in m]
@@ -115,7 +117,7 @@ def main():
     # a shaved scalp: a cool shadow of stubble over the skull, and a warmer, tanned skin with some variation
     J_=J['Head']; zz=pos[...,2]; top=np.clip((zz-(J_[2]+.105))/.05,0,1)*np.clip((pos[...,1]-(J_[1]-.095))/.05,0,1); bkh=np.clip((pos[...,1]-(J_[1]+.01))/.03,0,1)*np.clip((zz-(J_[2]+.035))/.04,0,1); sc=np.maximum(top,bkh)*hit; rr=np.random.default_rng(2).random((S,S)).astype(np.float32); st=cv2.GaussianBlur(rr,(0,0),.8); st=np.clip((st-.5)*5+.55,0,1); k=(sc*(.22+.30*st))[...,None]; rgb=rgb*(1-k)+np.array([.17,.15,.15])*k
     jaw=hit*np.clip((J_[2]+.030-zz)/.022,0,1)*np.clip((zz-(J_[2]-.085))/.03,0,1)*np.clip((J_[1]+.005-pos[...,1])/.03,0,1); k=(jaw*(.10+.26*st))[...,None]; rgb=rgb*(1-k)+np.array([.16,.14,.14])*k
-    sk=np.where(hit,1,0).astype(np.float32); mott=cv2.GaussianBlur(np.random.default_rng(3).random((S//8,S//8)).astype(np.float32),(0,0),3); mott=cv2.resize((mott-.5)/mott.std(),(S,S)); sk=sk[...,None]; rgb=rgb*(1-sk)+np.clip(rgb*np.array([.88,.83,.79])*(1+.035*mott[...,None]),0,1)*sk
+    sk=np.where(hit,1,0).astype(np.float32); mott=cv2.GaussianBlur(np.random.default_rng(3).random((S//8,S//8)).astype(np.float32),(0,0),3); mott=cv2.resize((mott-.5)/mott.std(),(S,S)); sk=sk[...,None]; rgb=rgb*(1-sk)+np.clip(rgb*np.array([.97,.955,.94])*(1+.035*mott[...,None]),0,1)*sk
     # the vest: fine ribs that follow the body, and soft folds that gather at the waist and under the arms
     vs=[i for i,m in enumerate(q['mats']) if m.startswith('Singlet rib')]; vh=np.zeros((S,S),bool); vp=np.zeros((S,S,3),np.float32)
     for f in q['F'][np.isin(q['mat'][q['F'][:,0]],vs)]:

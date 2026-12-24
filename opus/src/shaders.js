@@ -15,7 +15,9 @@ float roadA(vec3 p){ return atan(-p.z, p.x + uRoadR); }
 vec3 fog(vec3 c, vec3 p, vec3 V){ c = clamp(c, 0., 7.); /* small lamps this bright would sparkle as they cross pixels */ float d = length(p - uCam); d = d > 190. ? 190. + (d - 190.)*.12 : d; float f = 1. - exp(-pow(d*uFogD, 1.35)); float up = clamp((p.y + 4.)/46., 0., 1.); return mix(c, mix(uFogC, uFogC2, up), f); }
 /** the street in a cube probe, corrected for the canyon it was taken in, so reflections slide past as you move */
 vec3 envDir(vec3 p, vec3 R, vec3 c){ float a = roadA(p); vec2 t = vec2(cos(a), -sin(a)); /* the road's right-hand direction in x,z */ vec2 q = p.xz - c.xz; float l = dot(p.xz + vec2(uRoadR, 0.), t) - uRoadR*cos(roadA(p)-a) , rl = dot(R.xz, t); l = length(p.xz + vec2(uRoadR, 0.)) - uRoadR; float d = rl > 0. ? (9.6 - l)/max(rl, .02) : (-9.6 - l)/min(rl, -.02); if (R.y > .02) d = min(d, (13. - p.y)/R.y); if (R.y < -.02) d = min(d, (p.y + .02)/-R.y); d = clamp(d, .5, 60.); return p + R*d - c; }
-vec3 env(vec3 p, vec3 R, float rough){ if (uEnvK <= 0.) return vec3(0.); float lod = clamp(rough*7.2 - .1, 0., 6.2); vec3 a = textureLod(uEnvA, envDir(p, R, uEnvPA), lod).rgb; if (uEnvMix > .01) a = mix(a, textureLod(uEnvB, envDir(p, R, uEnvPB), lod).rgb, uEnvMix); return a*uEnvK; }
+/** how blurred a reflection must be so that what falls in one pixel is averaged, not picked at random (thin chrome) */
+float lodOf(vec3 R){ vec3 a = dFdx(R), b = dFdy(R); return .5*log2(max(max(dot(a, a), dot(b, b)), 1e-9)) + 4.9; }
+vec3 env(vec3 p, vec3 R, float rough, float lm_){ if (uEnvK <= 0.) return vec3(0.); float lod = clamp(max(rough*7.2 - .1, lm_), 0., 6.2); vec3 a = textureLod(uEnvA, envDir(p, R, uEnvPA), lod).rgb; if (uEnvMix > .01) a = mix(a, textureLod(uEnvB, envDir(p, R, uEnvPB), lod).rgb, uEnvMix); return a*uEnvK; }
 /** split-sum fit (Karis, mobile) */
 /** where the surface curves away within a pixel, widen the highlight instead of letting it sparkle */
 float aaRough(float r, vec3 G){ vec3 a = dFdx(G), b = dFdy(G); float v = dot(a, a) + dot(b, b); return min(1., sqrt(r*r + min(v*.55, .30))); }
@@ -60,7 +62,7 @@ void main(){ vec3 p = position; vP = p; vN = aN.xyz; vUv = aU.xy*uUvs; vT = dec2
 export const STATIC_FS = COMMON + /* glsl */`
 in vec3 vP, vN; in vec2 vUv; in vec3 vT; in vec4 vM; flat in float vL;
 #ifdef LM
-in vec2 vLm; uniform sampler2DArray uLm, uDir;
+in vec2 vLm; uniform sampler2DArray uLm, uDir; uniform sampler2D uNoise;
 #else
 in vec3 vI;
 #endif
@@ -98,12 +100,14 @@ void main(){
   rough = aaRough(rough, vN);
   float ao = 1.;
 #ifdef LM
+  if (vN.y > .7 && vP.y < .4) { // the pavement: trodden dirt, darker damp patches that shine a little
+    float g1 = texture(uNoise, vP.xz*.045).g, g2 = texture(uNoise, vP.xz*.21).r, g3 = texture(uNoise, vP.xz*1.1).b; float dirt = smoothstep(.35, .75, g1*.55 + g2*.45); alb *= mix(vec3(1.), vec3(.52, .50, .49), dirt*.75)*(.86 + .28*g3); float wet = smoothstep(.56, .68, g1*.4 + g2*.6); alb *= 1. - .42*wet; rough = mix(rough, .16, wet*.8); N = normalize(mix(N, vN, wet*.8)); }
   if (N.y > .5) ao = blobs(vP); 
 #endif
   irr = irr*ao + tukLight(vP, N) + under(vP)*max(N.y, 0.);
   vec3 c = alb*(1. - metal)*irr + alb*vM.z*uExtra;
 #ifndef NOSPEC
-  float nv = max(dot(N, V), .02); vec3 F0 = mix(vec3(.04), alb, metal); vec3 R = reflect(-V, N); float occ = clamp(dot(irr, vec3(.4))*3. + .22, 0., 1.); vec3 E = env(vP, R, rough)*occ; E = mix(E, irr*.8, metal*smoothstep(.10, .55, rough)*.6); /* rough metal shows the light that falls on it */
+  float nv = max(dot(N, V), .02); vec3 F0 = mix(vec3(.04), alb, metal); vec3 R = reflect(-V, N); float occ = clamp(dot(irr, vec3(.4))*3. + .22, 0., 1.); vec3 E = env(vP, R, rough, lodOf(R))*occ; E = mix(E, irr*.8, metal*smoothstep(.10, .55, rough)*.6); /* rough metal shows the light that falls on it */
   c += E*brdf(F0, rough, nv);
 #endif
   o = vec4(fog(c, vP, V), 
@@ -123,11 +127,11 @@ void main(){
   float lat = length(vP.xz + vec2(uRoadR, 0.)) - uRoadR, inroad = smoothstep(6.62, 6.55, abs(lat));
   // water gathers along the kerbs and in the shallow dips; wheel tracks dry first
   float gutter = smoothstep(4.6, 6.5, abs(lat))*inroad; float track = exp(-sq((abs(abs(lat) - 1.65) - .75)*2.6)) + exp(-sq((abs(abs(lat) - 4.95) - .75)*2.6));
-  float h = n1.r*.62 + n2.r*.28 + n3.r*.10; h += gutter*.16 - track*.045; float pud = smoothstep(.63, .685, h); float damp = clamp(smoothstep(.36, .62, h)*.8 + .2, 0., 1.);
+  float h = n1.r*.62 + n2.r*.28 + n3.r*.10; h += gutter*.16 - track*.045; float pud = smoothstep(.615, .675, h); float damp = clamp(smoothstep(.30, .56, h)*.72 + .28, 0., 1.);
   vec4 a = texture(tA, vec3(vUv, 0.)); vec3 nt = texture(tN, vec3(vUv, 0.)).xyz; vec2 nx = nt.xy*2. - 1.;
   // old repairs: rectangles of newer, darker tar
   float patch_ = smoothstep(.60, .62, texture(uNoise, floor(vec2(lat*.42, atan(-vP.z, vP.x + uRoadR)*uRoadR*.11))/64. + .13).b);
-  vec3 alb = a.rgb*(.80 + .5*n2.g)*mix(1., .66, patch_*inroad); alb *= mix(1., .52, damp); alb = mix(alb, alb*.62, pud);
+  vec3 alb = a.rgb*(.80 + .5*n2.g)*mix(1., .66, patch_*inroad); alb *= mix(1., .46, damp); alb = mix(alb, alb*.62, pud);
   vec2 dr = (texture(uDir, vec3(vLm, vM.w)).rg*2. - 1.)*1.6; vec3 lm = texture(uLm, vec3(vLm, vM.w)).rgb; vec3 irr = lm*lm*uRange; irr *= mix(clamp(1. + dot(dr, nx)*1.5, .2, 2.2), 1., pud); 
   float sh = blobs(vP); vec3 N = normalize(mix(bump(vec3(0., 1., 0.), vP, vUv, nx, 1.), vec3(0., 1., 0.), pud*.96));
   irr = irr*sh + tukLight(vP, N) + under(vP);
@@ -139,13 +143,13 @@ void main(){
     if (pud > .02) rf = textureLod(uMir, suv + rip*vec2(.010, .030)*near_, 1.1 + 1.2*(1. - pud)).rgb;
     if (pud < .98) { // long vertical streaks, broken up by the grain of the road
       vec2 j = nx*vec2(.030, .050)*near_ + (n3.gb - .5)*vec2(.012, .05); float L = .085*near_; vec3 s0 = vec3(0.); float W = 0.; for (int i = 0; i < 6; i++) { float t = (float(i) - 1.6)*.55, q = exp(-t*t*.35); s0 += textureLod(uMir, suv + j*(1. + .5*t) + vec2(0., -t*L), 4.3 - damp*.5).rgb*q; W += q; } s0 /= W; s0 *= .55 + .9*n3.r*n2.b*1.6; rf = mix(s0, rf, pud); }
-  } else { vec3 R = reflect(-V, normalize(mix(N, vec3(0., 1., 0.), .7))); rf = env(vP, R, mix(.45, .12, pud)); }
-  float k = mix((.07 + .36*damp)*(.45 + .55*sqrt(fr)), .07 + .82*fr, pud); c += rf*k*mix(.55, 1., sh);
+  } else { vec3 R = reflect(-V, normalize(mix(N, vec3(0., 1., 0.), .7))); rf = env(vP, R, mix(.45, .12, pud), 0.); }
+  float k = mix((.08 + .58*damp)*(.45 + .55*sqrt(fr)), .07 + .82*fr, pud); c += rf*k*mix(.55, 1., sh);
   // the headlamp glances off the wet surface
   o = vec4(fog(c, vP, V), 1.); }`;
 // ---- signs
 export const SIGN_VS = VC + `in vec4 aN; in vec4 aU; in float aL; uniform float uUvs; out vec2 vUv; out vec3 vP, vN; out float vE; flat out float vL; void main(){ vP = position; vN = aN.xyz; vUv = aU.xy*uUvs; float e = aN.w; vE = e*e*32.; vL = aL; gl_Position = projectionMatrix*viewMatrix*vec4(position, 1.); }`;
-export const SIGN_FS = COMMON + `in vec2 vUv; in vec3 vP, vN; in float vE; flat in float vL; uniform sampler2DArray tA; layout(location=0) out vec4 o;` + LIB + `void main(){ vec3 V = normalize(uCam - vP), N = normalize(vN); vec3 a = texture(tA, vec3(vUv, vL)).rgb; vec3 c = a*vE + a*.05; float nv = max(dot(N, V), .02); c += env(vP, reflect(-V, N), .12)*(.03 + .5*pow(max(1. - nv, 0.), 5.)); o = vec4(fog(c, vP, V), 1.); }`;
+export const SIGN_FS = COMMON + `in vec2 vUv; in vec3 vP, vN; in float vE; flat in float vL; uniform sampler2DArray tA; layout(location=0) out vec4 o;` + LIB + `void main(){ vec3 V = normalize(uCam - vP), N = normalize(vN); vec3 a = texture(tA, vec3(vUv, vL)).rgb; vec3 c = a*vE + a*.05; float nv = max(dot(N, V), .02); vec3 R = reflect(-V, N); c += env(vP, R, .12, lodOf(R))*(.03 + .5*pow(max(1. - nv, 0.), 5.)); o = vec4(fog(c, vP, V), 1.); }`;
 export const GLASS_VS = VC + `in vec4 aN; out vec3 vP, vN; 
 #ifdef DYN
 uniform mat4 uM;
@@ -155,7 +159,7 @@ void main(){ vec3 p = position, n = aN.xyz;
  p = (uM*vec4(p, 1.)).xyz; n = mat3(uM)*n;
 #endif
  vP = p; vN = n; gl_Position = projectionMatrix*viewMatrix*vec4(p, 1.); }`;
-export const GLASS_FS = COMMON + `in vec3 vP, vN; layout(location=0) out vec4 o;` + LIB + `void main(){ vec3 V = normalize(uCam - vP), N = normalize(vN); if (dot(N, V) < 0.) N = -N; float nv = max(dot(N, V), .02); float f = .05 + .95*pow(max(1. - nv, 0.), 5.); vec3 c = env(vP, reflect(-V, N), .03)*f*1.25; o = vec4(c, clamp(f + .06, 0., 1.)); }`;
+export const GLASS_FS = COMMON + `in vec3 vP, vN; layout(location=0) out vec4 o;` + LIB + `void main(){ vec3 V = normalize(uCam - vP), N = normalize(vN); if (dot(N, V) < 0.) N = -N; float nv = max(dot(N, V), .02); float f = .05 + .95*pow(max(1. - nv, 0.), 5.); vec3 R = reflect(-V, N); vec3 c = env(vP, R, .03, lodOf(R))*f*1.25; o = vec4(c, clamp(f + .06, 0., 1.)); }`;
 // ---- cables: ribbons that never get thinner than a pixel; they fade instead, so they do not crawl
 export const CABLE_VS = VC + `in vec4 aX; uniform vec2 uRes; uniform vec3 uCam; out float vA; out vec3 vP; void main(){ vec3 V = normalize(uCam - position); vec3 s = normalize(cross(aX.xyz, V)); vec4 c = projectionMatrix*viewMatrix*vec4(position, 1.); float r = aX.w*.05; float px = abs(r)*projectionMatrix[1][1]*uRes.y*.5/max(c.w, .01); float k = max(1., .72/max(px, 1e-4)); vA = 1./k; vP = position + s*r*k; gl_Position = projectionMatrix*viewMatrix*vec4(vP, 1.); }`;
 export const CABLE_FS = COMMON + `in float vA; in vec3 vP; layout(location=0) out vec4 o;` + LIB + `void main(){ vec3 V = normalize(uCam - vP); o = vec4(fog(vec3(.012, .011, .013), vP, V), vA*.96); }`;
@@ -216,10 +220,17 @@ void main(){ vec4 a = texture(tA, vec3(vUv, vL));
   // skin: light wraps round and comes back a little redder at the edges
   if (skin) { float k = pow(max(1. - nv, 0.), 3.); c += alb*vec3(.9, .35, .22)*irr*.10 + irr*alb*k*.35; }
 #endif
-  vec3 E = env(vP, R, rough); E = mix(E, li*uGain, metal*smoothstep(.12, .6, rough)*.55) + metal*li*.18; c += (E*so + sl*uSelf*.35)*brdf(F0, rough, nv);
+  vec3 E = env(vP, R, rough, lodOf(R)); E = mix(E, li*uGain, metal*smoothstep(.16, .6, rough)*.55) + metal*li*
+#ifdef CUT
+   .5; // (chain links are too small to mirror anything)
+#else
+   .07;
+#endif
+   c += (E*so + sl*uSelf*.35)*brdf(F0, rough, nv);
 #ifdef PAINT
+  vec3 R2 = reflect(-V, G); float l2 = lodOf(R2);
   // clear lacquer over the paint
-  if (metal > .05 && metal < .6) { float f = .04 + .96*pow(clamp(1. - dot(G, V), 0., 1.), 5.); c = c*(1. - f*so) + env(vP, reflect(-V, G), aaRough(.035, vN))*f*so*1.1; }
+  if (metal > .05 && metal < .6) { float f = .04 + .96*pow(clamp(1. - dot(G, V), 0., 1.), 5.); c = c*(1. - f*so) + env(vP, R2, .035, l2)*f*so*1.1; }
 #endif
   o = vec4(fog(c, vP, V), 
 #ifdef CUT

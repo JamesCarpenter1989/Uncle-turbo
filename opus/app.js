@@ -4157,7 +4157,7 @@ void main(){ vec3 p = position; vP = p; vN = aN.xyz; vUv = aU.xy*uUvs; vT = dec2
   gl_Position = projectionMatrix*viewMatrix*vec4(p, 1.); }`,zf=pi+`
 in vec3 vP, vN; in vec2 vUv; in vec3 vT; in vec4 vM; flat in float vL;
 #ifdef LM
-in vec2 vLm; uniform sampler2DArray uLm, uDir;
+in vec2 vLm; uniform sampler2DArray uLm, uDir; uniform sampler2D uNoise;
 #else
 in vec3 vI;
 #endif
@@ -4195,6 +4195,8 @@ void main(){
   rough = aaRough(rough, vN);
   float ao = 1.;
 #ifdef LM
+  if (vN.y > .7 && vP.y < .4) { // the pavement: trodden dirt, darker damp patches that shine a little
+    float g1 = texture(uNoise, vP.xz*.045).g, g2 = texture(uNoise, vP.xz*.21).r, g3 = texture(uNoise, vP.xz*1.1).b; float dirt = smoothstep(.35, .75, g1*.55 + g2*.45); alb *= mix(vec3(1.), vec3(.52, .50, .49), dirt*.75)*(.86 + .28*g3); float wet = smoothstep(.56, .68, g1*.4 + g2*.6); alb *= 1. - .42*wet; rough = mix(rough, .16, wet*.8); N = normalize(mix(N, vN, wet*.8)); }
   if (N.y > .5) ao = blobs(vP); 
 #endif
   irr = irr*ao + tukLight(vP, N) + under(vP)*max(N.y, 0.);
@@ -4292,7 +4294,7 @@ void main(){ vec4 a = texture(tA, vec3(vUv, vL));
   rough = clamp(nt.z*rough*2., .03, 1.);
 #endif
   rough = aaRough(rough, vN); vec3 G = N; N = bump(N, vP, vUv, nx, 1.); vec3 alb = a.rgb*max(vT, 0.)*uTint; float nv = max(dot(N, V), .02);
-  float up = dot(N, vec3(0., 1., 0.)) - dot(G, vec3(0., 1., 0.)); float sky = clamp(vAO, 0., 1.), ao = pow(sky, .62)*1.08; vec3 li = max(vI, 0.), sl = max(vS, 0.); /* (at a multisampled edge these can be read from just outside the triangle) */ vec3 irr = li*ao*uGain*clamp(1. + up*1.1 + dot(N - G, V)*.7, .25, 2.) + sl*uSelf;
+  float up = dot(N, vec3(0., 1., 0.)) - dot(G, vec3(0., 1., 0.)); float sky = clamp(vAO, 0., 1.), ao = pow(sky, .62)*1.08; vec3 li = max(vI, 0.), sl = max(vS, 0.); sl = mix(sl, vec3(dot(sl, vec3(.33))), .4); /* (at a multisampled edge these can be read from just outside the triangle) */ vec3 irr = li*ao*uGain*clamp(1. + up*1.1 + dot(N - G, V)*.7, .25, 2.) + sl*uSelf;
   float glow = vM.z; if (glow > 0.) glow = glow > 1.5 ? glow*uLamp : glow;
   vec3 c = alb*(1. - metal)*irr + alb*glow; vec3 F0 = mix(vec3(.04), alb, metal), R = reflect(-V, N); float so = clamp(.30 + sky*1.9, 0., 1.);
 #ifdef CUT

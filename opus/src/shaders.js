@@ -213,7 +213,7 @@ void main(){ vec4 a = texture(tA, vec3(vUv, vL));
   rough = clamp(nt.z*rough*2., .03, 1.);
 #endif
   rough = aaRough(rough, vN); vec3 G = N; N = bump(N, vP, vUv, nx, 1.); vec3 alb = a.rgb*max(vT, 0.)*uTint; float nv = max(dot(N, V), .02);
-  float up = dot(N, vec3(0., 1., 0.)) - dot(G, vec3(0., 1., 0.)); float sky = clamp(vAO, 0., 1.), ao = pow(sky, .62)*1.08; vec3 li = max(vI, 0.), sl = max(vS, 0.); /* (at a multisampled edge these can be read from just outside the triangle) */ vec3 irr = li*ao*uGain*clamp(1. + up*1.1 + dot(N - G, V)*.7, .25, 2.) + sl*uSelf;
+  float up = dot(N, vec3(0., 1., 0.)) - dot(G, vec3(0., 1., 0.)); float sky = clamp(vAO, 0., 1.), ao = pow(sky, .62)*1.08; vec3 li = max(vI, 0.), sl = max(vS, 0.); sl = mix(sl, vec3(dot(sl, vec3(.33))), .4); /* (at a multisampled edge these can be read from just outside the triangle) */ vec3 irr = li*ao*uGain*clamp(1. + up*1.1 + dot(N - G, V)*.7, .25, 2.) + sl*uSelf;
   float glow = vM.z; if (glow > 0.) glow = glow > 1.5 ? glow*uLamp : glow;
   vec3 c = alb*(1. - metal)*irr + alb*glow; vec3 F0 = mix(vec3(.04), alb, metal), R = reflect(-V, N); float so = clamp(.30 + sky*1.9, 0., 1.);
 #ifdef CUT

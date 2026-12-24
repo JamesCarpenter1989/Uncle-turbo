@@ -16,6 +16,8 @@ const FILES = ["./","assets/music/tracks.json","icons/apple-touch-icon.png","ico
 const SHELL = 'ut-shell-' + VERSION, CDN = 'ut-cdn-v1';
 const CDN_HOSTS = ['cdn.jsdelivr.net', 'fonts.googleapis.com', 'fonts.gstatic.com'];
 
+const OPUS = new URL('opus/', self.registration.scope).pathname, inOpus = (c) => new URL(c.url).pathname.startsWith(OPUS);
+let heal = false;
 self.addEventListener('install', (e) => {
   e.waitUntil((async () => {
     const c = await caches.open(SHELL);
@@ -25,12 +27,16 @@ self.addEventListener('install', (e) => {
       if (!r.ok) throw new Error('precache ' + f + ' ' + r.status);
       await c.put(f, r);
     }));
+    // a worker from before /opus/ existed answers that page with the game: when only /opus/ is open, take over at once
+    const w = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
+    if (self.registration.active && w.length && w.every(inOpus)) { heal = true; await self.skipWaiting(); }
   })());
 });
 self.addEventListener('activate', (e) => {
   e.waitUntil((async () => {
     for (const k of await caches.keys()) if (k.startsWith('ut-shell-') && k !== SHELL) await caches.delete(k);
     await self.clients.claim();
+    if (heal) for (const c of await self.clients.matchAll({ type: 'window' })) if (inOpus(c)) c.navigate(c.url).catch(() => {});
   })());
 });
 // the page says when the waiting version may take over (it then reloads itself)
@@ -55,7 +61,7 @@ self.addEventListener('fetch', (e) => {
   const req = e.request;
   if (req.method !== 'GET' || req.headers.has('range')) return;
   const url = new URL(req.url);
-  if (url.pathname.startsWith(new URL('opus/', self.registration.scope).pathname)) return; // the comparison page looks after itself
+  if (url.pathname.startsWith(OPUS)) return; // the comparison page looks after itself
   if (url.origin === self.location.origin) { if (url.pathname.startsWith(new URL(self.registration.scope).pathname)) e.respondWith(own(req, url)); }
   else if (CDN_HOSTS.includes(url.hostname)) e.respondWith(cdn(req, e));
 });
